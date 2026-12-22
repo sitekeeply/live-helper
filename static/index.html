@@ -34,11 +34,11 @@ input[type=range]{padding:0}.val{color:#c96f3b;font-weight:600}
 <span class="hint">（模型常驻显存，切换音色不用重新加载）</span></p>
 
 <div class="card"><h2>试听</h2>
-<label>文字</label><textarea id="text" placeholder="比如：晚上好，欢迎来到直播间，我是老张的 AI 助播。"></textarea>
+<label>文字</label><textarea id="text" placeholder="比如：你好，这是一段声音试听。"></textarea>
 <div class="row"><div><label>音色</label><select id="voiceSel"></select></div>
 <div><label>情绪</label><div class="chips" id="emotions"></div></div></div>
 <p style="margin:20px 0 0"><button class="primary" id="genBtn" onclick="generate()">生成试听</button>
-<span id="msg"></span></p>
+<span id="msg" role="status"></span></p>
 <div id="player"></div></div>
 
 <div class="card"><h2>我的音色</h2><p class="hint">训练好、调好参数的音色都记在这里，点编辑可以改参数。</p>
@@ -64,8 +64,8 @@ input[type=range]{padding:0}.val{color:#c96f3b;font-weight:600}
 <div><label>repetition_penalty <span class="val" id="v_rep"></span></label>
 <input type="range" id="f_rep" min="1" max="1.5" step="0.05" oninput="syncVals()"></div></div>
 <label>参考音频对应的文字（GPT 需要）</label><input id="f_reftext" placeholder="参考音频里说的那句话">
-<label>GPT 权重路径（留空用默认 v2）</label><input id="f_gptw" placeholder="/opt/gpt-sovits/weights-v2/GPT_weights_v2ProPlus/jing-v2-e10.ckpt">
-<label>SoVITS 权重路径（留空用默认 v2）</label><input id="f_vitsw" placeholder="/opt/gpt-sovits/weights-v2/SoVITS_weights_v2ProPlus/jing-v2_e8_s312.pth"></div>
+<label>GPT 权重文件名（留空用默认权重）</label><input id="f_gptw" placeholder="voice.ckpt">
+<label>SoVITS 权重文件名（留空用默认权重）</label><input id="f_vitsw" placeholder="voice.pth"></div>
 <label>参考音频</label><select id="f_ref"></select>
 <div id="refPlayer"></div>
 <p class="row" style="margin-top:12px">
@@ -81,29 +81,35 @@ input[type=range]{padding:0}.val{color:#c96f3b;font-weight:600}
 <script>
 let voices=[], emotion='亲切', editing=null, recorder=null, chunks=[];
 const $=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const prevVoice=()=> $('voiceSel').value;
+$('voices').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b)(b.dataset.act==='edit'?editVoice:delVoice)(b.dataset.id)});
+if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){$('recBtn').disabled=true;$('recHint').textContent='此浏览器不能直接录音。局域网 HTTP 可上传参考音频、合成、试听和下载。';}
+
 async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()}
 async function load(){
  const st=await api('/api/status');
  showStatus(st);
  $('emotions').innerHTML=st.emotions.map(e=>`<button class="chip ${e==emotion?'on':''}" onclick="emotion='${e}';load()">${e}</button>`).join('');
- voices=await api('/api/voices');
- $('voiceSel').innerHTML=voices.map(v=>`<option value="${v.id}">${v.name}</option>`).join('');
- $('voices').innerHTML=voices.map(v=>`<div class="voice"><div class="sp"><b>${v.name}</b>
-  <small>${v.note||''}</small></div><span class="tag">${v.engine=='cosyvoice'?'CosyVoice':'GPT微调'}</span>
-  <button onclick="editVoice('${v.id}')">编辑</button>
-  <button onclick="delVoice('${v.id}')">删除</button></div>`).join('');
+ const selected=prevVoice(); voices=await api('/api/voices');
+ $('voiceSel').innerHTML=voices.map(v=>`<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+ if(voices.some(v=>v.id===selected))$('voiceSel').value=selected;
+ $('voices').innerHTML=voices.map(v=>`<div class="voice"><div class="sp"><b>${esc(v.name)}</b>
+  <small>${esc(v.note)}</small></div><span class="tag">${v.engine=='cosyvoice'?'CosyVoice':'GPT微调'}</span>
+  <button data-act="edit" data-id="${esc(v.id)}">编辑</button>
+  <button data-act="delete" data-id="${esc(v.id)}">删除</button></div>`).join('');
  const h=await api('/api/history');
- if(h.length)$('history').innerHTML=h.map(x=>`<div class="hist"><div>${x.text}</div>
-  <small>${x.voice} · ${x.emotion||''} · ${x.time} · 生成 ${x.gen_s}s</small>
-  <audio controls preload="none" src="/outputs/${x.file}"></audio></div>`).join('');
+ if(h.length)$('history').innerHTML=h.map(x=>`<div class="hist"><div>${esc(x.text)}</div>
+  <small>${esc(x.voice)} · ${esc(x.emotion)} · ${esc(x.time)} · 生成 ${esc(x.gen_s)}s</small>
+  <audio controls preload="none" src="/outputs/${encodeURIComponent(x.file)}"></audio></div>`).join('');
 }
 async function generate(){
  const text=$('text').value.trim(); if(!text){$('msg').textContent='先输入文字';return}
  $('genBtn').disabled=true;$('msg').textContent='生成中，第一次要等模型加载…';
  try{const r=await api('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({text,voice_id:$('voiceSel').value,emotion})});
-  $('player').innerHTML=`<audio controls autoplay src="/outputs/${r.file}"></audio>
-   <p class="hint">生成用了 ${r.gen_s} 秒 · <a href="/outputs/${r.file}" download>下载音频</a></p>`;
+  $('player').innerHTML=`<audio controls autoplay src="/outputs/${encodeURIComponent(r.file)}"></audio>
+   <p class="hint">生成用了 ${r.gen_s} 秒 · <a href="/outputs/${encodeURIComponent(r.file)}" download>下载音频</a></p>`;
   $('msg').textContent='';load();
  }catch(e){$('msg').textContent=e.message}
  $('genBtn').disabled=false;
@@ -113,7 +119,7 @@ function engineUI(){const g=$('f_engine').value=='gpt-sovits';
 function syncVals(){$('v_speed').textContent=$('f_speed').value;$('v_temp').textContent=$('f_temp').value;
  $('v_topp').textContent=$('f_topp').value;$('v_rep').textContent=$('f_rep').value}
 async function fillRefs(sel){const refs=await api('/api/refs');
- $('f_ref').innerHTML=refs.map(r=>`<option value="${r.path}">${r.name}</option>`).join('');
+ $('f_ref').innerHTML=refs.map(r=>`<option value="${esc(r.path)}">${esc(r.name)}</option>`).join('');
  if(sel)$('f_ref').value=sel;showRef()}
 function showRef(){$('refPlayer').innerHTML=`<audio controls preload="none" src="/ref-audio?path=${encodeURIComponent($('f_ref').value)}"></audio>`}
 $('f_ref').onchange=showRef;
@@ -141,10 +147,10 @@ async function saveVoice(){
 async function delVoice(id){if(!confirm('删掉这个音色？'))return;
  await api('/api/voices/'+id,{method:'DELETE'});load()}
 async function sendAudio(blob,name){
- const r=await api('/api/upload-ref',{method:'POST',headers:{'x-name':name},body:blob});
+ const r=await api('/api/upload-ref',{method:'POST',headers:{'x-name':encodeURIComponent(name)},body:blob});
  await fillRefs(r.path);$('recHint').textContent='参考音频已保存：'+r.name+'，点保存音色即可。';
 }
-async function uploadFile(inp){if(inp.files[0])await sendAudio(inp.files[0],inp.files[0].name.replace(/\.[^.]+$/,''))}
+async function uploadFile(inp){try{if(inp.files[0])await sendAudio(inp.files[0],inp.files[0].name.replace(/\.[^.]+$/,''));}catch(e){$('recHint').textContent=e.message}finally{inp.value=''}}
 async function toggleRec(){
  if(recorder&&recorder.state=='recording'){recorder.stop();return}
  try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -152,7 +158,7 @@ async function toggleRec(){
   recorder.ondataavailable=e=>chunks.push(e.data);
   recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());
    $('recBtn').textContent='● 录一段参考音频';$('recBtn').classList.remove('rec-on');
-   await sendAudio(new Blob(chunks,{type:recorder.mimeType}),'录音-'+new Date().toTimeString().slice(0,5).replace(':',''))};
+   try{await sendAudio(new Blob(chunks,{type:recorder.mimeType}),'录音-'+new Date().toTimeString().slice(0,5).replace(':',''))}catch(e){$('recHint').textContent=e.message}};
   recorder.start();$('recBtn').textContent='■ 停止录音';$('recBtn').classList.add('rec-on');
   $('recHint').textContent='正在录，读一两句自然的话，10 秒左右最好。';
  }catch(e){$('recHint').textContent='麦克风打不开（'+e.name+'）。当前是 http 直连，浏览器拦了麦克风。用 https 域名打开本页就能直接录，或用手机录好后点「上传音频文件」。'}
@@ -161,5 +167,6 @@ function showStatus(st){$('status').textContent=' CosyVoice '+st.cosy+' · GPT '
  if(st.settings){$('preCosy').checked=st.settings.preload_cosy;$('preGpt').checked=st.settings.preload_gpt}}
 async function saveSettings(){await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({preload_cosy:$('preCosy').checked,preload_gpt:$('preGpt').checked})});load()}
+window.addEventListener('unhandledrejection',e=>{$('msg').textContent=e.reason?.message||'请求失败';if($('dlg').open)$('recHint').textContent=$('msg').textContent});
 load();setInterval(async()=>showStatus(await api('/api/status')),5000);
 </script></body></html>

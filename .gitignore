@@ -1,32 +1,11 @@
-# 运行时数据与素材
-data/
-outputs/
-refs/
-*.wav
-*.mp3
-*.m4a
-*.flac
-*.ogg
-
-# 模型权重
-*.pt
-*.pth
-*.ckpt
-*.onnx
-*.bin
-pretrained_models/
-weights*/
-
-# 证书与密钥
-*.pem
-*.key
-*.crt
-.env
-
-# 日志与缓存
-*.log
+/target/
+/data/
+/.env
+/.venv/
 __pycache__/
-*.pyc
-.venv/
-venv/
-.DS_Store
+*.py[cod]
+*.wav
+*.ckpt
+*.pth
+*.safetensors
+*.log

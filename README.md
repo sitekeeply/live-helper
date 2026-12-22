@@ -1,72 +1,19 @@
-# 音色工作台（TTS Voice Workbench）
+# TTS Workbench · 音色工作台
 
-本地双引擎 TTS 工作台：CosyVoice3（通畅、带情绪指令）+ GPT-SoVITS（微调音色，最像本人）。
-多组音色档案常驻切换，模型只加载一次；浏览器里输入文字即可试听、下载，支持网页录音/上传参考音频新建音色。
+在浏览器里管理音色、录制/上传参考音频并合成中文 WAV。Rust 控制台负责网页、API、数据与模型进程；实际推理由本机已安装的 **CosyVoice 3** 和 **GPT-SoVITS** 完成，不向外部服务发送文本或音频。
 
-## 功能
+### 本机启动
+1. 安装 Rust（含 Cargo）和 FFmpeg；按各引擎自己的说明准备本地 Python 环境、模型和有权使用的参考音频。
+2. 将 `.env.example` 复制为 `.env`，只填要用的引擎配置。CosyVoice 需要源码目录和解释器；GPT-SoVITS 另填 GPT/SoVITS 权重、参考 WAV 和对应文字。未配置某个引擎不会阻止打开工作台。
+3. 运行 `cargo run --release --locked`，浏览器打开 **http://127.0.0.1:7860**。首次编译需要下载 Rust 依赖；运行时模型须在本机。
+4. 默认启动后自动加载两个引擎，以短句实际合成预热，临时音频不进入历史。缺参考时会显示“已加载，待配置参考音频预热”，不会报假就绪。预加载开关会保存；关闭仅阻止下次启动预加载，不卸掉已在用的模型。
 
-- 音色档案：新建、编辑、删除；每组记录引擎、参考音频、情绪指令、语速及采样参数（GPT 还可指定权重路径）
-- 试听控制台：输入文字、选音色、选情绪预设（亲切/开心/安慰/认真/兴奋），生成后播放/下载，带历史记录
-- 模型常驻：CosyVoice 与 GPT-SoVITS 启动时预加载（可关），参考音频特征缓存，切换音色不重载模型
-- GPT 常驻 worker 进程，崩溃自动重启；生成串行锁防显存打爆
-- 网页录音（需 https 域名或 localhost）+ 上传音频兜底
+### 同一局域网的其他电脑
+在装有模型的主机运行 `cargo run --release --locked -- --lan`，其他电脑打开 `http://<主机的局域网IP>:7860`。也可用 `--host <局域网IP> --port 7860` 只绑定指定网卡。打不开时检查是否同网、端口是否已有程序占用、主机是否允许专用网络入站。仅限可信局域网，能访问者可查看历史并修改音色；不用公网端口转发。HTTP 局域网地址可上传、合成、试听和下载；直接录音需要 localhost 或受信任的 HTTPS，否则请先录成文件再上传。
 
-## 架构
+### 日常使用
+- 添加或编辑音色，选引擎、参考音频、语速及情绪/采样参数；GPT 的参考文字要与音频一致。可选自定义权重放入 `data/weights/`，界面只填文件名。音频上传后统一转为 16 kHz 单声道 WAV（单次最多 24 MiB、保留前 120 秒）。
+- 输入不超过 1000 字生成；一次处理一条，可试听、下载并回看最近 50 条。音色与历史存于 `data/`；可用 `TTS_WB_HOME` 选择该目录的父目录。
+- 沿用旧数据时，将工作目录指向原 `data/` 的父目录；旧服务器的绝对路径不会发给浏览器。换机后重新选择丢失的参考和权重，不要提交私有配置、音频或权重。
 
-```
-浏览器 ── http://<host>:7860 ── FastAPI (app.py, CosyVoice venv)
-                                   ├─ CosyVoice3 常驻（同进程，参考特征缓存）
-                                   └─ GPT-SoVITS 常驻 worker 子进程 (gpt_worker.py, GPT venv)
-                                        stdin/stdout 一行一个 JSON job
-```
-
-显存参考（RTX 4070 12GB）：CosyVoice 约 3.8GB，GPT 约 1.8GB，合计约 5.6GB。
-GPT 多套权重默认只常驻一套，档案指定不同权重时在 worker 内切换加载（约数秒）；
-要同时常驻多套需多开 worker，每套约多占 1.8GB。
-
-## 部署
-
-前置：已分别部署好 CosyVoice3 与 GPT-SoVITS（含各自 venv 与模型权重），有 NVIDIA GPU。
-
-```bash
-cp config.example.env .env   # 按实际路径改
-set -a; source .env; set +a
-$COSYVOICE_PYTHON app.py    # 默认 http://0.0.0.0:7860
-```
-
-systemd 示例见 `tts-workbench.service.example`，改好路径后放到 `/etc/systemd/system/`。
-
-依赖：工作台本体只用 CosyVoice venv 里已有的 fastapi/uvicorn/torch/torchaudio；
-GPT worker 用 GPT-SoVITS venv。`requirements.txt` 仅列工作台直接依赖，引擎依赖按各自项目安装。
-
-## 配置
-
-全部走环境变量，见 `config.example.env`。音色档案存在 `data/voices.json`
-（首次启动按预置生成），格式参考 `voices.example.json`；历史在 `data/history.json`，
-生成音频在 `data/outputs/`，上传/录制的参考音频在 `data/refs/`。`data/` 不入仓。
-
-预加载开关在页面顶部，也可改 `data/settings.json` 的 `preload_cosy` / `preload_gpt`。
-
-## 反向代理
-
-后端单端口 http，页面与接口全是相对路径，按域名根路径反代即可：
-
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:7860;
-    proxy_read_timeout 180s;      # 冷启动首句/长文本生成较慢
-    client_max_body_size 50m;     # 上传参考音频
-}
-```
-
-挂 https 域名后网页录音（麦克风）可用；http 直连局域网地址时浏览器会拦麦克风，
-可用上传文件代替。注意：工作台无登录口令，反代到公网前请自行加访问控制。
-
-## 目录
-
-```
-app.py            FastAPI 后端（CosyVoice 常驻 + GPT worker 管理）
-gpt_worker.py     GPT-SoVITS 常驻 worker（也兼容单次 job.json 模式）
-static/index.html 单页前端（原生 HTML/CSS/JS，无构建）
-data/             运行时数据（不入仓）
-```
+开发验证：`cargo fmt --check`、`cargo test --locked`。可选端到端：开发 Python 安装 `numpy`、`soundfile`，运行 `cargo build --locked` 和 `python tests/smoke.py`。该测试使用模拟引擎和真实 HTTP/FFmpeg，不代替实际模型试听。
