@@ -116,6 +116,7 @@ ssh -N -L 127.0.0.1:17860:127.0.0.1:7860 user@server
 
 - Windows 和 Linux 通过 `nvidia-smi` 检测到可用的英伟达显卡时会选择 CUDA 依赖。设置 `TTS_WB_DEVICE=cpu` 可强制使用处理器推理。苹果系统默认使用处理器推理。
 - `TTS_WB_HOST` 和 `TTS_WB_PORT` 默认为 `127.0.0.1` 和 `7860`。在可信局域网使用时，将监听地址改为主机的局域网地址，重启后通过该地址打开控制台再导出链接。
+- 使用内网反向代理时，设置 `TTS_WB_ALLOWED_HOST=voice.example.com,tts.example.com`，多个域名用英文逗号分隔，不含协议和端口。代理需保留原始 `Host`（含非默认端口）及 `Origin`，并限制访问范围。修改后重启服务。
 - 手动指定的引擎路径优先。自行管理全部引擎和 FFmpeg 时，可设置 `TTS_WB_INSTALL_ENGINES=0` 关闭自动安装。
 
 ## 音色与生成历史

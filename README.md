@@ -116,6 +116,7 @@ Create an optional `.env` file in the state directory using [.env.example](.env.
 
 - Windows and Linux select CUDA dependencies if `nvidia-smi` detects a usable NVIDIA GPU. Set `TTS_WB_DEVICE=cpu` to force CPU mode. macOS uses CPU.
 - `TTS_WB_HOST` and `TTS_WB_PORT` default to `127.0.0.1` and `7860`. For a trusted LAN, bind to the host’s LAN IP and open the console through that IP before exporting URLs.
+- For a private reverse proxy, set `TTS_WB_ALLOWED_HOST=voice.example.com,tts.example.com` to the exact hostnames, without schemes or ports. Forward the original `Host` including any custom port and preserve `Origin`. Restart the service after editing. Restrict access at the proxy.
 - Explicit engine paths override installed defaults. Set `TTS_WB_INSTALL_ENGINES=0` if you provide all engines and FFmpeg yourself.
 
 ## Voices and audio

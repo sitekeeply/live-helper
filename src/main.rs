@@ -495,7 +495,10 @@ async fn guard(req: Request, next: Next) -> Response {
     let configured = env::var("TTS_WB_ALLOWED_HOST").unwrap_or_default();
     if !(name == "localhost"
         || name.parse::<IpAddr>().is_ok()
-        || (!configured.is_empty() && name.eq_ignore_ascii_case(&configured)))
+        || (!name.is_empty()
+            && configured
+                .split(',')
+                .any(|allowed| name.eq_ignore_ascii_case(allowed.trim()))))
     {
         return Fault(StatusCode::FORBIDDEN, "请使用主机 IP 或已配置的主机名访问").into_response();
     }

@@ -79,6 +79,7 @@ def service_directory():
 def run_test():
     with service_directory() as td:
         root=Path(td);env=os.environ.copy();env.update(stub_engines(root));env["TTS_WB_HOME"]=td
+        env["TTS_WB_ALLOWED_HOST"]="voice.example.com, TTS.example.com"
         put(root/"trusted","other.ckpt");put(root/"trusted","other.pth")
         def start():
             with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
@@ -107,6 +108,10 @@ def run_test():
             assert req("/api/history")==[] and not list((root/"data"/"outputs").glob("*.wav"))
             assert "音色工作台".encode() in req("/",raw=True)
             assert b"Voice Workbench" in req("/i18n.js", raw=True)
+            for host in ("voice.example.com", "tts.example.com:8443"):
+                req("/api/status", headers={"Host": host})
+            req("/api/status", headers={"Host": "other.tts.example.com"}, code=403)
+            req("/api/settings", {}, headers={"Host":"tts.example.com","Origin":"https://voice.example.com"}, code=403)
             opts=req("/api/refs");assert all(td not in x["path"] for x in opts)
             assert req("/ref-audio?path=default-cosy",raw=True)[:4]==b"RIFF"
             up=req("/api/upload-ref",(root/"owned-reference.wav").read_bytes(),headers={"x-name":quote("参考上传")})
