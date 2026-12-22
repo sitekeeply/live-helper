@@ -2,6 +2,8 @@
 
 **English** · [Chinese edition](README.zh-CN.md)
 
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/sitekeeply/live-helper/blob/main/LICENSE).
+
 Live Helper runs a local voice workbench in your browser. Record or upload a reference clip, save a voice, generate Chinese speech, and export a reusable TTS URL for each preset. The server stores your voices and WAV history on the machine that runs it.
 
 ## Choose a deployment

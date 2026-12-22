@@ -2,6 +2,8 @@
 
 [英文版](README.md) · **简体中文**
 
+本项目采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](https://github.com/sitekeeply/live-helper/blob/main/LICENSE)。
+
 在浏览器里录制或上传参考音频，保存音色参数，合成中文语音，也可以为每个音色导出可直接调用的语音合成地址。音色和生成历史保存在运行服务的主机上。
 
 ## 按平台部署
