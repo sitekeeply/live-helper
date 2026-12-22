@@ -1,172 +1,1239 @@
-<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>音色工作台</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f7f5f0;color:#22201c;font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-.wrap{max-width:880px;margin:0 auto;padding:36px 20px 80px}
-h1{font-size:26px;font-weight:650;margin:0} .sub{color:#8a857a;margin:4px 0 28px;font-size:13px}
-.card{background:#fff;border:1px solid #e7e2d8;border-radius:16px;padding:22px;margin-bottom:18px}
-label{font-size:13px;color:#8a857a;display:block;margin:14px 0 6px}
-textarea,input,select{width:100%;border:1px solid #ddd6c8;border-radius:10px;padding:11px 13px;font:inherit;background:#fdfcf9;color:#22201c}
-textarea{min-height:110px;resize:vertical} textarea:focus,input:focus,select:focus{outline:2px solid #c96f3b33;border-color:#c96f3b}
-.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:150px}
-button{border:1px solid #ddd6c8;background:#fff;border-radius:10px;padding:10px 18px;font:inherit;cursor:pointer}
-button:hover{border-color:#c96f3b;color:#c96f3b}
-.primary{background:#c96f3b;border-color:#c96f3b;color:#fff;font-weight:600;padding:12px 30px}
-.primary:hover{background:#b55f30;color:#fff}.primary:disabled{opacity:.5;cursor:wait}
-.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{padding:6px 16px;border-radius:99px}
-.chip.on{background:#22201c;color:#fff;border-color:#22201c}
-.voice{display:flex;align-items:center;gap:12px;padding:13px 4px;border-bottom:1px solid #f0ece2}
-.voice:last-child{border:0}.voice b{font-weight:600}.voice small{color:#8a857a;display:block}
-.voice .sp{flex:1}.tag{font-size:12px;background:#f3efe6;border-radius:6px;padding:2px 8px;color:#8a6a4a}
-audio{width:100%;margin-top:14px}
-.hist{padding:11px 4px;border-bottom:1px solid #f0ece2}.hist:last-child{border:0}
-.hist small{color:#8a857a}.hist audio{margin-top:6px;height:36px}
-h2{font-size:16px;margin:0 0 6px}.hint{font-size:13px;color:#8a857a}
-dialog{border:1px solid #e7e2d8;border-radius:18px;padding:26px;width:min(560px,92vw);background:#fff;color:#22201c}
-dialog::backdrop{background:#22201c55}
-input[type=range]{padding:0}.val{color:#c96f3b;font-weight:600}
-#msg{color:#c96f3b;min-height:24px;font-size:14px}
-.rec-on{background:#c0392b!important;border-color:#c0392b!important;color:#fff!important}
-</style></head><body><div class="wrap">
-<h1>音色工作台</h1><p class="sub">输入文字，选个音色，听听效果。<span id="status"></span></p>
-<p class="sub" style="margin-top:-18px"><label style="display:inline;margin:0"><input type="checkbox" id="preCosy" style="width:auto" onchange="saveSettings()"> 预加载 CosyVoice</label>
-&nbsp;&nbsp;<label style="display:inline;margin:0"><input type="checkbox" id="preGpt" style="width:auto" onchange="saveSettings()"> 预加载 GPT</label>
-<span class="hint">（模型常驻显存，切换音色不用重新加载）</span></p>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音色工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%237057ef'/%3E%3Cpath d='M8 16v5m5-10v14m5-18v22m5-16v10m5-7v4' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --ink: #222236;
+  --secondary: #66697e;
+  --purple: #6944e8;
+  --tint: #f4f1ff;
+  --line: #e8e8f1;
+  --border: #dddfea;
+  --danger: #bd384d;
+  --radius: 12px;
+  --panel-shadow: 0 4px 16px rgba(41,34,84,.035), 0 1px 3px rgba(41,34,84,.02);
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  background: #f6f7fb;
+  color: var(--ink);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p { margin: 0 }
+h1, h2, h3, strong { font-weight: 650 }
+h2 { font-size: 18px }
+button, textarea, input, select { color: inherit; font: inherit; min-width: 0 }
+button, select, input[type="range"], summary { cursor: pointer }
+button, summary, a { -webkit-tap-highlight-color: transparent }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, transform .16s;
+}
+button:active:not(:disabled) { transform: scale(.98) }
+button:disabled { cursor: not-allowed; opacity: .6 }
+a { color: var(--purple); text-decoration: none }
+a:hover { text-decoration: underline }
+:focus-visible { outline: 3px solid #967aff; outline-offset: 3px }
+::selection { background: #e3dcff }
+[hidden] { display: none !important }
+.symbols { position: absolute; width: 0; height: 0; overflow: hidden }
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.frame { width: min(1160px, 92%); margin: 0 auto }
+.hint { color: var(--secondary); font-size: 13px }
+.btn, summary {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  min-height: 42px;
+  padding: 0 18px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.btn:hover:not(:disabled), summary:hover, details[open] summary {
+  border-color: #cdbfff;
+  color: var(--purple);
+  background: #faf9ff;
+}
+.primary {
+  min-height: 44px;
+  padding: 0 22px;
+  border-radius: 10px;
+  color: white;
+  background: linear-gradient(105deg, #6850ee, #8351ed);
+  font-weight: 600;
+  box-shadow: 0 3px 8px #7146e61c;
+}
+.primary:hover:not(:disabled) { box-shadow: 0 5px 16px #7047e638; filter: brightness(1.04) }
+.primary:disabled { cursor: wait }
+.icon-btn { width: 34px; height: 36px; flex: none; color: #85899e; border-radius: 8px }
+.icon-btn .icon { width: 17px; height: 17px }
+.icon-btn:hover { background: var(--tint); color: var(--purple) }
+.icon-btn[data-act="delete"]:hover { background: #fff0f2; color: var(--danger) }
 
-<div class="card"><h2>试听</h2>
-<label>文字</label><textarea id="text" placeholder="比如：你好，这是一段声音试听。"></textarea>
-<div class="row"><div><label>音色</label><select id="voiceSel"></select></div>
-<div><label>情绪</label><div class="chips" id="emotions"></div></div></div>
-<p style="margin:20px 0 0"><button class="primary" id="genBtn" onclick="generate()">生成试听</button>
-<span id="msg" role="status"></span></p>
-<div id="player"></div></div>
+/* Workspace header and engine preferences */
+.masthead { background: #fff; border-bottom: 1px solid var(--line); position: relative; z-index: 2 }
+.topbar, h1, #status, summary, .engine, .setting { display: flex; align-items: center }
+.topbar { min-height: 76px; gap: 28px }
+h1 { gap: 12px; margin-right: auto; font-size: 22px; letter-spacing: .02em }
+.brand { width: 38px; height: 38px; filter: drop-shadow(0 3px 5px #7149e724) }
+#status { gap: 24px; color: #494c62; font-size: 14px }
+.engine { gap: 7px; font-weight: 500 }
+.engine span { font-size: 13px; color: var(--secondary); font-weight: 400 }
+.engine::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--light, #a1a4b5);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--light, #a1a4b5) 12%, transparent);
+  margin-right: 3px;
+}
+[data-state="ready"] { --light: #20ba88 }
+[data-state="working"] { --light: #f5ac46 }
+[data-state="error"] { --light: #ed7780 }
+#busy { color: var(--purple); font-size: 13px }
+details { position: relative }
+summary { list-style: none; min-height: 38px; padding: 0 14px; gap: 8px }
+summary::-webkit-details-marker { display: none }
+summary .icon { width: 17px; height: 17px }
+.preferences {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  width: min(342px, 92vw);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px 22px;
+  box-shadow: 0 10px 36px #241c501c, 0 2px 6px #241c5009;
+}
+.preferences h2 { font-size: 16px }
+.preferences p { margin-top: 6px }
+.setting { justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line); cursor: pointer }
+.setting .hint { display: block; margin-top: 2px }
+.switch {
+  flex: none;
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  border-radius: 20px;
+  padding: 3px;
+  cursor: pointer;
+  background: #babcca;
+  transition: background .18s;
+}
+.switch:checked { background: var(--purple) }
+.switch::before {
+  display: block;
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+  transition: transform .18s;
+  box-shadow: 0 1px 3px #0002;
+}
+.switch:checked::before { transform: translateX(16px) }
 
-<div class="card"><h2>我的音色</h2><p class="hint">训练好、调好参数的音色都记在这里，点编辑可以改参数。</p>
-<div id="voices"></div>
-<p style="margin:16px 0 0"><button onclick="editVoice()">+ 新建音色</button></p></div>
+/* Speech editor */
+main { display: grid; grid-template-columns: minmax(0, 1.92fr) minmax(350px, 1fr); gap: 24px; padding: 36px 0 56px }
+.panel { border: 1px solid var(--line); border-radius: 20px; background: white; box-shadow: var(--panel-shadow); min-width: 0 }
+.studio {
+  --gutter: 32px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  padding: var(--gutter);
+}
+.studio::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 250px;
+  background:
+    radial-gradient(ellipse at 94% 10%, #ffdeeb 0, transparent 43%),
+    radial-gradient(ellipse at 61% 3%, #ddd5ff 0, transparent 55%),
+    linear-gradient(120deg, #f4f1ff, #ebe8ff);
+  mask-image: linear-gradient(#000 10%, transparent);
+}
+.intro { position: relative; padding-bottom: 24px }
+.intro h2 { font-size: 28px; letter-spacing: .02em; line-height: 1.35 }
+.intro p { font-size: 14px; margin-top: 7px; color: var(--secondary) }
+.soundscape {
+  position: absolute;
+  width: min(70%, 100% - 180px);
+  height: 128px;
+  right: calc(-1 * var(--gutter));
+  top: calc(6px - var(--gutter));
+  z-index: -1;
+  pointer-events: none;
+}
+.editor {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  resize: vertical;
+  overflow: hidden;
+  min-height: clamp(204px, 22vh + 44px, 304px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 2px 5px #28106a04;
+  transition: border-color .16s, box-shadow .16s;
+}
+textarea {
+  flex: 1;
+  display: block;
+  padding: 18px 20px 0;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  font-size: 16px;
+  line-height: 1.8;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  outline: none;
+}
+textarea::placeholder, input::placeholder { color: #70748a; opacity: 1 }
+.counter {
+  padding: 8px 18px 14px;
+  text-align: right;
+  color: var(--secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.counter span { color: #71758a }
+.counter.over, #msg, #settingError, #formError { color: var(--danger); font-size: 14px }
+.field, fieldset { min-width: 0; margin: 23px 0 0; padding: 0; border: 0 }
+.field > label, legend { display: block; font-weight: 600; padding: 0; margin-bottom: 10px }
+select, .field input:not([type=range]) {
+  appearance: none;
+  border-radius: var(--radius);
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  display: block;
+  width: 100%;
+  height: 46px;
+  background-color: white;
+  transition: box-shadow .16s, border-color .16s;
+  text-overflow: ellipsis;
+}
+select {
+  padding-right: 42px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2365697d' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E") right 14px center / 20px no-repeat;
+}
+.editor:hover, select:hover, .field input:not([type=range]):hover { border-color: #c7c6d7 }
+.editor:focus-within, select:focus, .field input:not([type=range]):focus {
+  border-color: #9174f6;
+  outline: none;
+  box-shadow: 0 0 0 3px #8054f418;
+}
+.selection { position: relative }
+#voiceSel { height: 54px; padding-left: 58px; font-weight: 500 }
+#selectedOrb[hidden] + #voiceSel { padding-left: 16px; color: var(--secondary); font-weight: 400 }
+.selection .orb { width: 30px; position: absolute; left: 15px; top: 12px; pointer-events: none }
+.chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px }
+.chip {
+  height: 48px;
+  border: 1px solid var(--border);
+  color: #4d5065;
+  font-weight: 500;
+  border-radius: var(--radius);
+}
+.chip .icon { width: 21px; height: 21px }
+.chip:hover { border-color: #b2a2f6; color: var(--purple) }
+.chip.on { background: var(--tint); color: #6941e6; border-color: #8665f0; font-weight: 600 }
+#genBtn { font-size: 17px; min-height: 54px; border-radius: var(--radius); margin-top: 30px; gap: 10px }
+#genBtn .icon { width: 23px; height: 23px; stroke-width: 2.2 }
+#genBtn:disabled .icon { animation: pulse .9s ease-in-out infinite alternate }
+@keyframes pulse { to { transform: scaleY(.5) } }
+#msg:not(:empty), #settingError:not(:empty), #formError:not(:empty) { margin-top: 12px }
+#msg.progress { color: var(--purple) }
+audio { display: block; width: 100%; min-width: 0; height: 40px; margin-top: 12px }
+audio::-webkit-media-controls-panel { background-color: #f2f1fa }
+#player:not(:empty) { display: flex; align-items: center; gap: 22px; margin-top: 22px }
+#player audio { margin-top: 0; flex: 1 }
+.result { display: flex; align-items: center; gap: 18px; font-variant-numeric: tabular-nums }
+.result a { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500 }
+.result .icon { width: 17px; height: 17px }
 
-<div class="card"><h2>历史</h2><div id="history"><p class="hint">还没有生成记录。</p></div></div>
-</div>
+/* Voice library and history */
+aside { min-width: 0; display: flex; flex-direction: column; gap: 22px }
+aside .panel { padding: 24px }
+aside h2 { display: flex; align-items: center; gap: 10px }
+aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 1.9 }
+.count {
+  color: var(--secondary);
+  background: #f2f3f8;
+  border-radius: 7px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.count:empty { display: none }
+#voices { margin: 10px -6px 14px; max-height: 278px; overflow-y: auto; padding: 0 6px }
+.voice { display: flex; align-items: center; padding: 5px 0; gap: 4px }
+.voice + .voice { border-top: 1px solid #f0f0f6 }
+.pick { text-align: left; flex: 1; gap: 13px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
+.pick:hover .name { color: var(--purple) }
+.portrait { position: relative; display: flex }
+.pick[aria-pressed=true] .portrait::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  border: 2px solid white;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--purple) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 8 2.7 2.7L12 5.3' stroke='white' stroke-width='1.7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.orb {
+  --a: #c7d6ff;
+  --b: #9f81fd;
+  --c: #ffc4ef;
+  --d: #7155ed;
+  width: 44px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+  position: relative;
+  background:
+    radial-gradient(ellipse at 72% 24%, var(--c), transparent 52%),
+    radial-gradient(ellipse at 23% 20%, var(--a), transparent 61%),
+    linear-gradient(155deg, var(--a), var(--b) 53%, var(--d));
+  box-shadow: inset -2px -3px 7px #ffffff4f, inset 1px 3px 4px #ffffff5c;
+}
+.orb::before, .orb::after {
+  content: "";
+  position: absolute;
+  inset: 45% -30% -85% -30%;
+  border-radius: 44% 48% 0 0;
+  transform: rotate(-29deg);
+  background: linear-gradient(182deg, #ffffff91, transparent 32%), linear-gradient(65deg, var(--c), transparent 75%);
+}
+.orb::after {
+  inset: 57% -20% -90% -50%;
+  transform: rotate(19deg);
+  background: linear-gradient(179deg, #ffffffa8, transparent 18%), linear-gradient(135deg, var(--a), var(--b), transparent 70%);
+}
+.orb[data-color="1"] { --a: #ffe1b1; --b: #ff987a; --c: #ffc3f5; --d: #fc507d }
+.orb[data-color="2"] { --a: #9ffada; --b: #57cbea; --c: #c0d7ff; --d: #4980eb }
+.orb[data-color="3"] { --a: #ffcef4; --b: #f195de; --c: #fff7c0; --d: #bf6de7 }
+.orb[data-color="4"] { --a: #d0edff; --b: #84a7fc; --c: #adfff8; --d: #6b50de }
+.orb[data-color="5"] { --a: #e9ffb0; --b: #5edab1; --c: #a6f4e6; --d: #148fa0 }
+.voice-info { display: block; min-width: 0; overflow-wrap: anywhere }
+.voice-info > span { display: block }
+.voice-info .name, .voice-info .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.name { font-weight: 600; line-height: 1.4 }
+.meta { font-size: 12px; color: var(--secondary); margin-top: 4px }
+.note { font-size: 13px; color: var(--secondary); margin: 4px 0 }
+.actions { display: flex; margin-right: -6px }
+.new-voice {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  background: #f5f2ff;
+  color: var(--purple);
+}
+.new-voice:hover { background: #ebe6ff }
+.new-voice .icon { width: 18px; height: 18px; stroke-width: 2.1 }
+.recent { display: flex; flex: 1; flex-direction: column; min-height: 220px }
+#history {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 132px;
+  margin: 8px -4px 0;
+  padding: 0 4px;
+  overflow-y: auto;
+  /* History must not determine the editor's height in the two-column layout. */
+  contain: size;
+}
+.empty { text-align: center; margin: auto; font-size: 14px; color: var(--secondary); padding: 8px 0 }
+.empty svg { display: block; width: 142px; margin: 0 auto 8px }
+.hist { padding: 14px 0; overflow-wrap: anywhere }
+.hist + .hist { border-top: 1px solid var(--line) }
+.hist p { white-space: pre-wrap }
+.hist audio { height: 36px }
 
-<dialog id="dlg"><h2 id="dlgTitle">编辑音色</h2>
-<label>名字</label><input id="f_name" placeholder="比如：助播-亲切版">
-<div class="row"><div><label>引擎</label><select id="f_engine" onchange="engineUI()">
-<option value="cosyvoice">CosyVoice（通畅、带情绪）</option>
-<option value="gpt-sovits">GPT-SoVITS（最像本人）</option></select></div>
-<div><label>语速 <span class="val" id="v_speed"></span></label>
-<input type="range" id="f_speed" min="0.7" max="1.4" step="0.05" oninput="syncVals()"></div></div>
-<div id="cosyFields"><label>情绪指令 instruct</label><input id="f_instruct" placeholder="请用亲切有活力的语气说，语速适中。"></div>
-<div id="gptFields" style="display:none">
-<div class="row"><div><label>temperature <span class="val" id="v_temp"></span></label>
-<input type="range" id="f_temp" min="0.5" max="1.2" step="0.05" oninput="syncVals()"></div>
-<div><label>top_p <span class="val" id="v_topp"></span></label>
-<input type="range" id="f_topp" min="0.5" max="1" step="0.05" oninput="syncVals()"></div>
-<div><label>repetition_penalty <span class="val" id="v_rep"></span></label>
-<input type="range" id="f_rep" min="1" max="1.5" step="0.05" oninput="syncVals()"></div></div>
-<label>参考音频对应的文字（GPT 需要）</label><input id="f_reftext" placeholder="参考音频里说的那句话">
-<label>GPT 权重文件名（留空用默认权重）</label><input id="f_gptw" placeholder="voice.ckpt">
-<label>SoVITS 权重文件名（留空用默认权重）</label><input id="f_vitsw" placeholder="voice.pth"></div>
-<label>参考音频</label><select id="f_ref"></select>
-<div id="refPlayer"></div>
-<p class="row" style="margin-top:12px">
-<button id="recBtn" onclick="toggleRec()">● 录一段参考音频</button>
-<button onclick="document.getElementById('fileIn').click()">上传音频文件</button>
-<input type="file" id="fileIn" accept="audio/*" style="display:none" onchange="uploadFile(this)"></p>
-<p class="hint" id="recHint">录音需要 https 域名或本机 localhost 打开本页；http 直连局域网地址时浏览器会拦麦克风，那就用手机录好后点「上传音频文件」。</p>
-<label>备注</label><input id="f_note" placeholder="这个音色适合什么场景">
-<p style="margin:22px 0 0;display:flex;gap:10px;justify-content:flex-end">
-<button onclick="dlg.close()">取消</button><button class="primary" onclick="saveVoice()">保存音色</button></p>
+/* Voice editor */
+dialog {
+  color: inherit;
+  width: min(596px, 94%);
+  max-width: none;
+  max-height: 90vh;
+  max-height: 90dvh;
+  padding: 0;
+  border-radius: 20px;
+  border: none;
+  box-shadow: 0 24px 90px #19143536;
+}
+dialog[open] { display: flex; flex-direction: column }
+body:has(dialog[open]) { overflow: hidden }
+dialog::backdrop { background: #16143157; backdrop-filter: blur(4px) }
+.dialog-head, .dialog-foot { display: flex; align-items: center; gap: 12px; padding: 18px 26px }
+.dialog-head { justify-content: space-between; border-bottom: 1px solid var(--line) }
+.dialog-head h2 { font-size: 20px }
+.dialog-head .icon-btn { margin-right: -8px }
+.dialog-head .icon { width: 22px; height: 22px }
+.dialog-body { min-height: 0; overflow-y: auto; padding: 22px 26px; overscroll-behavior: contain }
+.dialog-body > .field:first-child { margin-top: 0 }
+.dialog-foot { justify-content: end; border-top: 1px solid var(--line) }
+.dialog-foot .btn { height: 44px; min-width: 82px }
+.dialog-foot .primary { font-size: 14px }
+dialog .field { margin-top: 18px; --radius: 10px }
+dialog .field label { margin-bottom: 7px; font-size: 14px; font-weight: 500 }
+dialog .field .hint { font-weight: 400 }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px }
+#params { grid-template-columns: 1fr 1fr 1.3fr; gap: 16px }
+.val { color: var(--purple); font-weight: 600; font-variant-numeric: tabular-nums; float: right }
+input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; display: block; margin: 0 }
+#params input { height: 24px }
+.recording { margin: 12px 0 8px; gap: 12px }
+.recording .icon { width: 17px; height: 17px }
+.rec-on, .rec-on:hover:not(:disabled) { border-color: var(--danger); background: var(--danger); color: white }
+#recHint { overflow-wrap: anywhere }
+#formError { margin: 0 auto 0 0; overflow-wrap: anywhere }
+.dialog-foot button { flex: none }
+
+@media (min-width: 881px) and (max-height: 800px) {
+  .topbar { min-height: 68px }
+  main { padding: 24px 0 }
+  .studio { --gutter: 26px }
+  .field, fieldset { margin-top: 19px }
+  #genBtn { margin-top: 24px }
+  aside { gap: 18px }
+  aside .panel { padding: 20px 22px }
+  .pick { min-height: 58px }
+  .recent { min-height: 196px }
+}
+@media (max-width: 1100px) {
+  .frame { width: 94% }
+  main { gap: 18px }
+  .studio { --gutter: 24px }
+  .chips { gap: 8px }
+  .chip { gap: 6px }
+  aside .panel { padding: 20px }
+  .pick { gap: 10px }
+}
+@media (max-width: 880px) {
+  .frame { width: min(94%, 740px) }
+  .topbar { min-height: 68px; gap: 16px }
+  #status { gap: 14px }
+  main { grid-template-columns: 100%; padding: 24px 0 36px }
+  aside { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+  #voices { max-height: 344px }
+  .orb { width: 38px }
+  .pick { min-height: 58px }
+  .icon-btn { width: 32px }
+  #busy { font-size: 12px }
+}
+@media (max-width: 720px) {
+  .frame { width: calc(100% - 32px) }
+  .topbar { flex-wrap: wrap; padding: 14px 0 12px; gap: 12px }
+  h1 { font-size: 19px; gap: 9px }
+  .brand { width: 32px; height: 32px }
+  summary { font-size: 13px; min-height: 34px; padding: 0 10px; gap: 6px }
+  #status { order: 1; width: 100%; padding-left: 4px; font-size: 12px; gap: 18px; flex-wrap: wrap; row-gap: 5px }
+  .engine { gap: 5px }
+  .engine::before { width: 6px; height: 6px }
+  .engine span { font-size: 12px }
+  .preferences { width: min(342px, 100vw - 32px) }
+  .panel { border-radius: 16px }
+  main { padding: 16px 0 28px; gap: 16px }
+  .studio { --gutter: 20px }
+  .intro { padding-bottom: 18px }
+  .intro h2 { font-size: 24px }
+  .intro p { font-size: 13px }
+  .soundscape { height: 112px }
+  aside { display: flex }
+  #history { flex: auto; contain: none; max-height: 420px }
+  .orb { width: 42px }
+  .pick { gap: 12px; min-height: 62px }
+  .icon-btn { width: 40px; height: 42px }
+  .icon-btn .icon { width: 18px; height: 18px }
+  #genBtn { margin-top: 22px; font-size: 16px; min-height: 50px }
+  .field, fieldset { margin-top: 18px }
+  .editor { min-height: 194px }
+  textarea { padding: 14px 14px 0 }
+  .counter { padding: 6px 14px 12px }
+  .field > label, legend { margin-bottom: 8px }
+  #voiceSel { height: 50px; font-size: 16px; padding-left: 52px }
+  .selection .orb { width: 28px; top: 11px; left: 13px }
+  dialog input, dialog select { font-size: 16px }
+  .dialog-head, .dialog-foot { padding: 12px 18px }
+  .dialog-body { padding: 16px 18px }
+  .dialog-head h2 { font-size: 18px }
+  .dialog-body .row:not(.recording), #params { grid-template-columns: 100%; gap: 0 }
+  input[type="range"] { height: 26px }
+  .recording { gap: 8px }
+  .recording .btn { padding: 0 5px; font-size: 13px; gap: 5px }
+  .dialog-foot { flex-wrap: wrap }
+  #formError:not(:empty) { width: 100% }
+}
+@media (max-width: 520px) {
+  .intro p span { display: none }
+  .soundscape { width: 64%; height: 96px; top: -11px }
+  .chip { flex-direction: column; height: 64px; gap: 4px; font-size: 13px; border-radius: 10px }
+  .chips { gap: 7px }
+  .icon-btn { width: 36px }
+}
+@media (max-width: 580px), (min-width: 881px) and (max-width: 1020px) {
+  #player:not(:empty) { display: block; margin-top: 16px }
+  .result { justify-content: space-between; margin-top: 10px }
+}
+@media (max-width: 380px) {
+  .frame { width: calc(100% - 24px) }
+  .studio { --gutter: 15px }
+  aside .panel { padding: 16px }
+  .chip { font-size: 12px }
+  .chips { gap: 5px }
+  .pick { gap: 8px }
+  .orb { width: 36px }
+  .name { font-size: 14px }
+  #status { gap: 10px }
+  .dialog-body, .dialog-head, .dialog-foot { padding: 12px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important }
+}
+</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="sliders" viewBox="0 0 24 24">
+    <path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+  </symbol>
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8m4.5-6v4"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24">
+    <rect x="8" y="2" width="8" height="14" rx="4"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3"/>
+  </symbol>
+  <symbol id="clock" viewBox="0 0 24 24">
+    <path d="M3 11a9 9 0 1 1 1.3 5.8M3 5v6h5.5M12 7v5l3.2 2"/>
+  </symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="edit" viewBox="0 0 24 24">
+    <path d="M14 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7"/>
+    <path d="m10 11.5 8.1-8.1a2.1 2.1 0 0 1 3 3L13 14.5l-4 1z"/>
+  </symbol>
+  <symbol id="delete" viewBox="0 0 24 24">
+    <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13m-9 4v7m4-7v7"/>
+  </symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="smile" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.4"/><path d="M8.5 10v.4m7-.4v.4M8 14q4 5 8 0"/>
+  </symbol>
+  <symbol id="happy" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.4"/><path d="M6.8 10q1.6-3 3.2 0m4 0q1.6-3 3.2 0M7.8 13.3h8.4c-.6 5.2-7.8 5.2-8.4 0Z"/>
+  </symbol>
+  <symbol id="heart" viewBox="0 0 24 24">
+    <path d="M12 20.5S2.7 15 2.7 8.9a5.2 5.2 0 0 1 9.3-3 5.2 5.2 0 0 1 9.3 3c0 6.1-9.3 11.6-9.3 11.6Z"/>
+  </symbol>
+  <symbol id="serious" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.4"/><path d="M8.5 9v1.5m7-1.5v1.5m-6.5 5h6"/>
+  </symbol>
+  <symbol id="excited" viewBox="0 0 24 24">
+    <path d="M10 4.5C11 10 12 11 17.5 12 12 13 11 14 10 19.5 9 14 8 13 2.5 12 8 11 9 10 10 4.5ZM18 2v5m-2.5-2.5h5M19 16v5m-2.5-2.5h5"/>
+  </symbol>
+</svg>
+
+<header class="masthead">
+  <div class="frame topbar">
+    <h1>
+      <svg class="brand" viewBox="0 0 38 38" aria-hidden="true">
+        <defs><linearGradient id="brand" x2=".9" y2="1">
+          <stop stop-color="#9874ff"/><stop offset=".6" stop-color="#7050ef"/><stop offset="1" stop-color="#633ce0"/>
+        </linearGradient></defs>
+        <rect width="38" height="38" rx="11" fill="url(#brand)"/>
+        <path d="M8.5 17v5m5.25-10v14M19 8v22m5.25-16v10m5.25-7v4" stroke="white" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>
+      音色工作台
+    </h1>
+    <div id="status" role="status">
+      <div class="engine">CosyVoice <span id="cosyStatus">连接中</span></div>
+      <div class="engine">GPT-SoVITS <span id="gptStatus">连接中</span></div>
+      <span id="busy" hidden>正在生成</span>
+    </div>
+    <details id="settings">
+      <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg>引擎设置</summary>
+      <section class="preferences" aria-labelledby="prefTitle">
+        <h2 id="prefTitle">启动时预加载</h2>
+        <p class="hint">预加载后模型常驻显存，切换音色更快。关闭开关不会卸载已加载的模型。</p>
+        <label class="setting">
+          <span>CosyVoice<span id="cosyDetail" class="hint"></span></span>
+          <input class="switch" type="checkbox" id="preCosy" role="switch" aria-label="预加载 CosyVoice" disabled>
+        </label>
+        <label class="setting">
+          <span>GPT-SoVITS<span id="gptDetail" class="hint"></span></span>
+          <input class="switch" type="checkbox" id="preGpt" role="switch" aria-label="预加载 GPT-SoVITS" disabled>
+        </label>
+        <p id="settingError" role="alert"></p>
+      </section>
+    </details>
+  </div>
+</header>
+
+<main class="frame">
+  <section class="studio panel" aria-labelledby="studioTitle">
+    <div class="intro">
+      <svg class="soundscape" viewBox="0 0 540 156" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x2="540">
+            <stop stop-color="#af9af9" stop-opacity="0"/>
+            <stop offset=".22" stop-color="#9572ff" stop-opacity=".55"/>
+            <stop offset=".53" stop-color="#7541fa"/>
+            <stop offset=".72" stop-color="#b06bfc"/>
+            <stop offset=".88" stop-color="#f687ca"/>
+            <stop offset="1" stop-color="#ff947a"/>
+          </linearGradient>
+          <path id="glint" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10Z"/>
+        </defs>
+        <g id="ribbon" fill="none" stroke="url(#spectrum)" stroke-width="1.1" stroke-opacity=".32"></g>
+        <path id="signal" fill="none" stroke="url(#spectrum)" stroke-width="3.5" stroke-linecap="round" stroke-opacity=".82"/>
+        <use href="#glint" x="202" y="30" fill="#a48bff"/>
+        <use href="#glint" transform="translate(179 39) scale(.45)" fill="#9979fa"/>
+        <use href="#glint" transform="translate(418 28) scale(.72)" fill="white"/>
+        <circle cx="462" cy="20" r="2.2" fill="#f7a4d5"/>
+        <circle cx="348" cy="94" r="2.2" fill="#fff"/>
+        <circle cx="134" cy="98" r="2" fill="#baa6ff"/>
+      </svg>
+      <h2 id="studioTitle">语音合成</h2>
+      <p>输入文字，<span>选择音色和情绪，</span>听听效果。</p>
+    </div>
+    <div class="editor">
+      <textarea id="text" aria-label="试听文字" aria-describedby="charLimit" placeholder="输入或粘贴要合成的文字…" rows="4"></textarea>
+      <p class="counter" id="charLimit"><bdi id="charCount">0</bdi> <span>/ 1000</span></p>
+    </div>
+    <div class="field">
+      <label for="voiceSel">音色</label>
+      <div class="selection">
+        <span class="orb" id="selectedOrb" hidden></span>
+        <select id="voiceSel"><option value="">正在加载音色…</option></select>
+      </div>
+    </div>
+    <fieldset>
+      <legend>情绪</legend>
+      <div class="chips" id="emotions"></div>
+    </fieldset>
+    <button class="primary" id="genBtn">
+      <svg class="icon" aria-hidden="true"><use href="#wave"/></svg>
+      <span>生成试听</span>
+    </button>
+    <p id="msg" role="status"></p>
+    <div id="player"></div>
+  </section>
+
+  <aside aria-label="音色与历史">
+    <section class="panel library" aria-labelledby="libraryTitle">
+      <h2 id="libraryTitle">
+        <svg class="icon" aria-hidden="true"><use href="#mic"/></svg>我的音色
+        <span id="voiceCount" class="count"></span>
+      </h2>
+      <div id="voices"></div>
+      <button class="new-voice" id="newVoice">
+        <svg class="icon" aria-hidden="true"><use href="#plus"/></svg>新建音色
+      </button>
+    </section>
+
+    <section class="panel recent" aria-labelledby="historyTitle">
+      <h2 id="historyTitle">
+        <svg class="icon" aria-hidden="true"><use href="#clock"/></svg>生成历史
+        <span id="historyCount" class="count"></span>
+      </h2>
+      <div id="history" role="group" aria-labelledby="historyTitle">
+        <div class="empty" id="noHistory" hidden>
+          <svg viewBox="0 0 150 88" aria-hidden="true">
+            <defs>
+              <linearGradient id="sheet" x1=".5" x2=".5" y2="1">
+                <stop stop-color="#f7f5ff"/><stop offset="1" stop-color="#e8e3ff"/>
+              </linearGradient>
+              <linearGradient id="track" x2="1" y2=".8">
+                <stop stop-color="#b6a3ff"/><stop offset="1" stop-color="#9878fa"/>
+              </linearGradient>
+            </defs>
+            <ellipse cx="75" cy="79" rx="44" ry="4" fill="#f3f1fe"/>
+            <rect x="43" y="13" width="69" height="50" rx="10" transform="rotate(12 78 38)" fill="#e3ddff"/>
+            <g transform="rotate(-8 71 48)">
+              <rect x="35" y="21" width="73" height="51" rx="10" fill="url(#sheet)" stroke="#fff" stroke-width="2"/>
+              <path d="M50 44v6m7-11v16m7-12v8m7-18v28m7-22v16m7-13v10m7-8v6" stroke="url(#track)" stroke-width="3.3" stroke-linecap="round"/>
+            </g>
+            <g fill="#cabbff">
+              <use href="#glint" transform="translate(24 25) scale(.65)"/>
+              <use href="#glint" transform="translate(125 55) scale(.85)"/>
+              <circle cx="20" cy="57" r="2"/><circle cx="130" cy="33" r="2.5"/>
+            </g>
+          </svg>
+          <p>暂无生成记录</p>
+        </div>
+        <div id="entries"></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="dialog-head">
+    <h2 id="dlgTitle">编辑音色</h2>
+    <button class="icon-btn" id="closeDlg" aria-label="关闭">
+      <svg class="icon" aria-hidden="true"><use href="#close"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <div class="field">
+      <label for="f_name">音色名称</label>
+      <input id="f_name" placeholder="比如：助播 · 亲切版" autofocus>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="f_engine">引擎</label>
+        <select id="f_engine">
+          <option value="cosyvoice">CosyVoice（通畅、带情绪）</option>
+          <option value="gpt-sovits">GPT-SoVITS（最像本人）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="f_speed">语速 <span class="val" id="v_speed"></span></label>
+        <input type="range" id="f_speed" min="0.7" max="1.4" step="0.05">
+      </div>
+    </div>
+    <div class="field" id="cosyFields">
+      <label for="f_instruct">情绪指令 <span class="hint">instruct</span></label>
+      <input id="f_instruct" placeholder="请用亲切有活力的语气说，语速适中。">
+    </div>
+    <div id="gptFields" hidden>
+      <div class="row" id="params">
+        <div class="field">
+          <label for="f_temp">temperature <span class="val" id="v_temp"></span></label>
+          <input type="range" id="f_temp" min="0.5" max="1.2" step="0.05">
+        </div>
+        <div class="field">
+          <label for="f_topp">top_p <span class="val" id="v_topp"></span></label>
+          <input type="range" id="f_topp" min="0.5" max="1" step="0.05">
+        </div>
+        <div class="field">
+          <label for="f_rep">repetition_penalty <span class="val" id="v_rep"></span></label>
+          <input type="range" id="f_rep" min="1" max="1.5" step="0.05">
+        </div>
+      </div>
+      <div class="field">
+        <label for="f_reftext">参考音频对应的文字 <span class="hint">GPT 需要</span></label>
+        <input id="f_reftext" placeholder="参考音频里说的那句话">
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="f_gptw">GPT 权重文件名</label>
+          <input id="f_gptw" placeholder="voice.ckpt（留空用默认）">
+        </div>
+        <div class="field">
+          <label for="f_vitsw">SoVITS 权重文件名</label>
+          <input id="f_vitsw" placeholder="voice.pth（留空用默认）">
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="f_ref">参考音频</label>
+      <select id="f_ref"></select>
+    </div>
+    <div id="refPlayer"></div>
+    <div class="row recording">
+      <button class="btn" id="recBtn">
+        <svg class="icon" aria-hidden="true"><use href="#mic"/></svg>
+        <span>录制参考音频</span>
+      </button>
+      <button class="btn" id="uploadBtn">
+        <svg class="icon" aria-hidden="true"><use href="#upload"/></svg>上传音频文件
+      </button>
+      <input type="file" id="fileIn" accept="audio/*" hidden>
+    </div>
+    <p class="hint" id="recHint" role="status"></p>
+    <div class="field">
+      <label for="f_note">备注</label>
+      <input id="f_note" placeholder="这个音色适合什么场景">
+    </div>
+  </div>
+  <div class="dialog-foot">
+    <p id="formError" role="alert"></p>
+    <button class="btn" id="cancel">取消</button>
+    <button class="primary" id="saveVoice">保存音色</button>
+  </div>
 </dialog>
 
 <script>
-let voices=[], emotion='亲切', editing=null, recorder=null, chunks=[];
-const $=id=>document.getElementById(id);
-const esc=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const prevVoice=()=> $('voiceSel').value;
-$('voices').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b)(b.dataset.act==='edit'?editVoice:delVoice)(b.dataset.id)});
-if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){$('recBtn').disabled=true;$('recHint').textContent='此浏览器不能直接录音。局域网 HTTP 可上传参考音频、合成、试听和下载。';}
+const $ = id => document.getElementById(id);
+const esc = x => String(x ?? '').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[ch]);
+const icon = name => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+let voices = [], emotion = '亲切', editing = null, recorder = null;
 
-async function api(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()}
-async function load(){
- const st=await api('/api/status');
- showStatus(st);
- $('emotions').innerHTML=st.emotions.map(e=>`<button class="chip ${e==emotion?'on':''}" onclick="emotion='${e}';load()">${e}</button>`).join('');
- const selected=prevVoice(); voices=await api('/api/voices');
- $('voiceSel').innerHTML=voices.map(v=>`<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
- if(voices.some(v=>v.id===selected))$('voiceSel').value=selected;
- $('voices').innerHTML=voices.map(v=>`<div class="voice"><div class="sp"><b>${esc(v.name)}</b>
-  <small>${esc(v.note)}</small></div><span class="tag">${v.engine=='cosyvoice'?'CosyVoice':'GPT微调'}</span>
-  <button data-act="edit" data-id="${esc(v.id)}">编辑</button>
-  <button data-act="delete" data-id="${esc(v.id)}">删除</button></div>`).join('');
- const h=await api('/api/history');
- if(h.length)$('history').innerHTML=h.map(x=>`<div class="hist"><div>${esc(x.text)}</div>
-  <small>${esc(x.voice)} · ${esc(x.emotion)} · ${esc(x.time)} · 生成 ${esc(x.gen_s)}s</small>
-  <audio controls preload="none" src="/outputs/${encodeURIComponent(x.file)}"></audio></div>`).join('');
+// Draw the decorative ribbon once. Its shape is independent of the audio and engine state.
+function drawRibbon() {
+  const lines = [];
+  for (let i = 0; i <= 28; i++) {
+    const t = i / 28;
+    lines.push(`<path d="M0 90 C95 ${81-34*t} 124 ${110-57*t} ${207+44*t} ${64+21*t}
+      C${275+76*t} ${24+65*t} ${306+80*t} ${-4+157*t} ${383+62*t} ${57+3*t}
+      S${485+4*t} ${153-161*t} 549 ${64-9*t}" />`);
+  }
+  $('ribbon').innerHTML = lines.join('');
+  const signal = [];
+  for (let i = 0; i < 77; i++) {
+    const x = 8 + i * 7, y = 70 + 5 * Math.sin(i / 3);
+    const peak = (center, width) => Math.exp(-(((x - center) / width) ** 2));
+    const amplitude = 18 * peak(230, 50) + 53 * peak(346, 42) + 36 * peak(457, 38) + 16 * peak(550, 35);
+    const h = 3 + amplitude * (.7 + .3 * Math.sin(i * 23));
+    signal.push(`M${x} ${y-h}v${2*h}`);
+  }
+  $('signal').setAttribute('d', signal.join(' '));
 }
-async function generate(){
- const text=$('text').value.trim(); if(!text){$('msg').textContent='先输入文字';return}
- $('genBtn').disabled=true;$('msg').textContent='生成中，第一次要等模型加载…';
- try{const r=await api('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({text,voice_id:$('voiceSel').value,emotion})});
-  $('player').innerHTML=`<audio controls autoplay src="/outputs/${encodeURIComponent(r.file)}"></audio>
-   <p class="hint">生成用了 ${r.gen_s} 秒 · <a href="/outputs/${encodeURIComponent(r.file)}" download>下载音频</a></p>`;
-  $('msg').textContent='';load();
- }catch(e){$('msg').textContent=e.message}
- $('genBtn').disabled=false;
+drawRibbon();
+
+async function api(url, options) {
+  const response = await fetch(url, options).catch(() => {
+    throw new Error('无法连接工作台，请检查本地服务');
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.detail || '请求失败（' + response.status + '）');
+  }
+  return response.json();
 }
-function engineUI(){const g=$('f_engine').value=='gpt-sovits';
- $('gptFields').style.display=g?'':'none';$('cosyFields').style.display=g?'none':''}
-function syncVals(){$('v_speed').textContent=$('f_speed').value;$('v_temp').textContent=$('f_temp').value;
- $('v_topp').textContent=$('f_topp').value;$('v_rep').textContent=$('f_rep').value}
-async function fillRefs(sel){const refs=await api('/api/refs');
- $('f_ref').innerHTML=refs.map(r=>`<option value="${esc(r.path)}">${esc(r.name)}</option>`).join('');
- if(sel)$('f_ref').value=sel;showRef()}
-function showRef(){$('refPlayer').innerHTML=`<audio controls preload="none" src="/ref-audio?path=${encodeURIComponent($('f_ref').value)}"></audio>`}
-$('f_ref').onchange=showRef;
-async function editVoice(id){
- editing=voices.find(v=>v.id==id)||{name:'',engine:'cosyvoice',instruct:'请用亲切有活力的语气说，语速适中。',
-  speed:1,temperature:.9,top_p:1,repetition_penalty:1.1,ref:'',ref_text:'',note:''};
- $('dlgTitle').textContent=id?'编辑音色':'新建音色';
- $('f_name').value=editing.name;$('f_engine').value=editing.engine;$('f_instruct').value=editing.instruct||'';
- $('f_speed').value=editing.speed||1;$('f_temp').value=editing.temperature||.9;
- $('f_topp').value=editing.top_p||1;$('f_rep').value=editing.repetition_penalty||1.1;
- $('f_reftext').value=editing.ref_text||'';$('f_note').value=editing.note||'';
- $('f_gptw').value=editing.gpt_weights||'';$('f_vitsw').value=editing.vits_weights||'';
- engineUI();syncVals();await fillRefs(editing.ref);dlg.showModal();
+const post = (url, data) => api(url, {
+  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+});
+function showError(error) {
+  $('msg').textContent = error.message || '请求失败';
 }
-async function saveVoice(){
- const v={...editing,name:$('f_name').value.trim(),engine:$('f_engine').value,
-  instruct:$('f_instruct').value,speed:+$('f_speed').value,temperature:+$('f_temp').value,
-  top_p:+$('f_topp').value,repetition_penalty:+$('f_rep').value,ref:$('f_ref').value,
-  ref_text:$('f_reftext').value,note:$('f_note').value,
-  gpt_weights:$('f_gptw').value.trim(),vits_weights:$('f_vitsw').value.trim()};
- if(!v.name){alert('给音色起个名字');return}
- await api('/api/voices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});
- dlg.close();load();
+
+function showEngine(id, label) {
+  const status = $(id + 'Status');
+  if (status.title === label) return;
+  const state = label === '就绪' ? 'ready'
+    : /失败|中断|停止|断开/.test(label) ? 'error'
+    : /加载中|预热中|待/.test(label) ? 'working' : 'idle';
+  status.parentElement.dataset.state = state;
+  status.textContent = label.includes('待配置') ? '缺少参考' : label.includes('待预热') ? '待预热' : label.split(/[，：]/)[0];
+  status.title = $(id + 'Detail').textContent = label;
 }
-async function delVoice(id){if(!confirm('删掉这个音色？'))return;
- await api('/api/voices/'+id,{method:'DELETE'});load()}
-async function sendAudio(blob,name){
- const r=await api('/api/upload-ref',{method:'POST',headers:{'x-name':encodeURIComponent(name)},body:blob});
- await fillRefs(r.path);$('recHint').textContent='参考音频已保存：'+r.name+'，点保存音色即可。';
+
+const preloads = [$('preCosy'), $('preGpt')];
+let savingSettings = false;
+function setPreloads(settings) {
+  $('preCosy').checked = settings.preload_cosy;
+  $('preGpt').checked = settings.preload_gpt;
+  for (const input of preloads) input.disabled = false;
 }
-async function uploadFile(inp){try{if(inp.files[0])await sendAudio(inp.files[0],inp.files[0].name.replace(/\.[^.]+$/,''));}catch(e){$('recHint').textContent=e.message}finally{inp.value=''}}
-async function toggleRec(){
- if(recorder&&recorder.state=='recording'){recorder.stop();return}
- try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-  chunks=[];recorder=new MediaRecorder(stream);
-  recorder.ondataavailable=e=>chunks.push(e.data);
-  recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());
-   $('recBtn').textContent='● 录一段参考音频';$('recBtn').classList.remove('rec-on');
-   try{await sendAudio(new Blob(chunks,{type:recorder.mimeType}),'录音-'+new Date().toTimeString().slice(0,5).replace(':',''))}catch(e){$('recHint').textContent=e.message}};
-  recorder.start();$('recBtn').textContent='■ 停止录音';$('recBtn').classList.add('rec-on');
-  $('recHint').textContent='正在录，读一两句自然的话，10 秒左右最好。';
- }catch(e){$('recHint').textContent='麦克风打不开（'+e.name+'）。当前是 http 直连，浏览器拦了麦克风。用 https 域名打开本页就能直接录，或用手机录好后点「上传音频文件」。'}
+async function refreshStatus() {
+  try {
+    const st = await api('/api/status');
+    showEngine('cosy', st.cosy);
+    showEngine('gpt', st.gpt);
+    $('busy').hidden = !st.busy;
+    if (st.settings && !savingSettings) setPreloads(st.settings);
+    if (!$('emotions').childElementCount) renderEmotions(st.emotions);
+  } catch {
+    showEngine('cosy', '连接断开');
+    showEngine('gpt', '连接断开');
+    $('busy').hidden = true;
+    for (const input of preloads) input.disabled = true;
+  }
 }
-function showStatus(st){$('status').textContent=' CosyVoice '+st.cosy+' · GPT '+st.gpt+(st.busy?' · 正在生成':'');
- if(st.settings){$('preCosy').checked=st.settings.preload_cosy;$('preGpt').checked=st.settings.preload_gpt}}
-async function saveSettings(){await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
- body:JSON.stringify({preload_cosy:$('preCosy').checked,preload_gpt:$('preGpt').checked})});load()}
-window.addEventListener('unhandledrejection',e=>{$('msg').textContent=e.reason?.message||'请求失败';if($('dlg').open)$('recHint').textContent=$('msg').textContent});
-load();setInterval(async()=>showStatus(await api('/api/status')),5000);
-</script></body></html>
+async function saveSettings(event) {
+  savingSettings = true;
+  for (const input of preloads) input.disabled = true;
+  $('settingError').textContent = '';
+  try {
+    setPreloads(await post('/api/settings', {
+      preload_cosy: $('preCosy').checked, preload_gpt: $('preGpt').checked
+    }));
+  } catch (e) {
+    event.target.checked = !event.target.checked;
+    $('settingError').textContent = e.message;
+  } finally {
+    savingSettings = false;
+    refreshStatus();
+  }
+}
+for (const input of preloads) input.onchange = saveSettings;
+function closeSettingsOutside(event) {
+  if (!$('settings').contains(event.target)) $('settings').open = false;
+}
+document.addEventListener('click', closeSettingsOutside);
+document.addEventListener('focusin', closeSettingsOutside);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('settings').open) {
+    $('settings').open = false;
+    $('settings').querySelector('summary').focus();
+  }
+});
+
+function renderEmotions(emotions) {
+  const faces = {亲切: 'smile', 开心: 'happy', 安慰: 'heart', 认真: 'serious', 兴奋: 'excited'};
+  $('emotions').innerHTML = emotions.map(e => `
+    <button class="chip" value="${esc(e)}">${icon(faces[e] || 'smile')}${esc(e)}</button>
+  `).join('');
+  selectEmotion(emotions.includes(emotion) ? emotion : emotions[0]);
+}
+function selectEmotion(value) {
+  emotion = value;
+  for (const button of $('emotions').children) {
+    const active = button.value === value;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', active);
+  }
+}
+$('emotions').onclick = event => {
+  const button = event.target.closest('button');
+  if (button) selectEmotion(button.value);
+};
+
+function voiceColor(id) {
+  const fixed = {opt1: 0, gptv2: 1, 'cosy-builtin': 2};
+  return fixed[id] ?? Array.from(id).reduce((n, c) => (n + c.charCodeAt(0)) % 6, 0);
+}
+function selectVoice() {
+  const id = $('voiceSel').value;
+  $('selectedOrb').hidden = !id;
+  $('selectedOrb').dataset.color = voiceColor(id);
+  const list = $('voices');
+  for (const button of list.querySelectorAll('.pick')) {
+    const active = button.dataset.id === id;
+    button.setAttribute('aria-pressed', active);
+    if (active) {
+      const row = button.parentElement.getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+      else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+    }
+  }
+}
+$('voiceSel').onchange = selectVoice;
+async function loadVoices() {
+  const data = await api('/api/voices');
+  const selected = $('voiceSel').value;
+  voices = data;
+  $('voiceCount').textContent = voices.length;
+  $('voiceSel').replaceChildren(...voices.map(v => new Option(v.name, v.id)));
+  if (!voices.length) $('voiceSel').add(new Option('请先新建音色', ''));
+  if (voices.some(v => v.id === selected)) $('voiceSel').value = selected;
+  $('voices').innerHTML = voices.map(v => `
+    <div class="voice">
+      <button class="pick" data-act="select" data-id="${esc(v.id)}" title="选择此音色">
+        <span class="portrait"><span class="orb" data-color="${voiceColor(v.id)}"></span></span>
+        <span class="voice-info">
+          <span class="name" title="${esc(v.name)}">${esc(v.name)}</span>
+          ${v.note ? `<span class="note" title="${esc(v.note)}">${esc(v.note)}</span>` : ''}
+          <span class="meta">${v.engine === 'cosyvoice' ? 'CosyVoice' : 'GPT-SoVITS'}　·　${esc(v.speed)}×</span>
+        </span>
+      </button>
+      <div class="actions">
+        <button class="icon-btn" data-act="edit" data-id="${esc(v.id)}" title="编辑" aria-label="编辑 ${esc(v.name)}">${icon('edit')}</button>
+        <button class="icon-btn" data-act="delete" data-id="${esc(v.id)}" title="删除" aria-label="删除 ${esc(v.name)}">${icon('delete')}</button>
+      </div>
+    </div>
+  `).join('') || '<p class="empty">还没有音色</p>';
+  selectVoice();
+}
+$('voices').onclick = event => {
+  const button = event.target.closest('button[data-act]');
+  if (!button) return;
+  const {act, id} = button.dataset;
+  if (act === 'edit') editVoice(id).catch(showError);
+  if (act === 'delete') delVoice(id).catch(showError);
+  if (act === 'select') {
+    $('voiceSel').value = id;
+    selectVoice();
+  }
+};
+
+const outputURL = file => '/outputs/' + encodeURIComponent(file);
+async function loadHistory() {
+  const items = await api('/api/history');
+  $('noHistory').hidden = items.length > 0;
+  $('history').tabIndex = items.length ? 0 : -1;
+  $('historyCount').textContent = items.length || '';
+  $('entries').innerHTML = items.map(item => `
+    <article class="hist">
+      <p>${esc(item.text)}</p>
+      <div class="meta">${esc(item.voice)} · ${esc(item.emotion)} · ${esc(item.time)} · 生成 ${esc(item.gen_s)}s</div>
+      <audio aria-label="${esc(item.voice)} ${esc(item.time)}" controls preload="none" src="${outputURL(item.file)}"></audio>
+    </article>
+  `).join('');
+  $('history').scrollTop = 0;
+}
+$('text').oninput = () => {
+  // Match Rust's trimmed Unicode character count, including non-BMP characters.
+  const count = Array.from($('text').value.trim()).length;
+  $('charCount').textContent = count;
+  $('charLimit').classList.toggle('over', count > 1000);
+  if (!$('genBtn').disabled) $('msg').textContent = '';
+};
+async function generate() {
+  const text = $('text').value.trim();
+  if (!text) return $('msg').textContent = '先输入文字';
+  if (Array.from(text).length > 1000) return $('msg').textContent = '请输入 1 至 1000 字';
+  if (!$('voiceSel').value) return $('msg').textContent = '请先新建音色';
+  const button = $('genBtn');
+  button.disabled = true;
+  button.querySelector('span').textContent = '正在生成…';
+  $('msg').classList.add('progress');
+  $('msg').textContent = '正在生成，首次加载模型可能需要一些时间…';
+  try {
+    const result = await post('/api/generate', { text, voice_id: $('voiceSel').value, emotion });
+    const url = outputURL(result.file);
+    $('player').innerHTML = `
+      <audio aria-label="生成结果" controls autoplay src="${url}"></audio>
+      <div class="result">
+        <span class="hint">生成用了 ${esc(result.gen_s)} 秒</span>
+        <a href="${url}" download>${icon('download')} 下载音频</a>
+      </div>`;
+    $('msg').textContent = '';
+    loadHistory().catch(showError);
+    loadVoices().catch(showError);
+  } catch (e) {
+    $('msg').textContent = e.message;
+  } finally {
+    button.disabled = false;
+    button.querySelector('span').textContent = '生成试听';
+    $('msg').classList.remove('progress');
+    refreshStatus();
+  }
+}
+$('genBtn').onclick = generate;
+
+const dialog = $('dlg');
+const canRecord = !!(window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+const recordHint = canRecord
+  ? '建议录制约 10 秒自然说话的声音。也可以上传音频文件，最大 24 MiB，保留前 120 秒。'
+  : '当前无法直接录音。请用 localhost 或 HTTPS 打开，或上传录好的音频文件。';
+$('recBtn').disabled = !canRecord;
+
+function engineUI() {
+  const gpt = $('f_engine').value === 'gpt-sovits';
+  $('gptFields').hidden = !gpt;
+  $('cosyFields').hidden = gpt;
+}
+function syncVals() {
+  for (const key of ['speed', 'temp', 'topp', 'rep']) {
+    $('v_' + key).textContent = $('f_' + key).value + (key === 'speed' ? '×' : '');
+  }
+}
+$('f_engine').onchange = engineUI;
+for (const range of dialog.querySelectorAll('input[type=range]')) range.oninput = syncVals;
+
+function showRef() {
+  const select = $('f_ref');
+  $('refPlayer').innerHTML = select.value && !select.selectedOptions[0].disabled
+    ? `<audio aria-label="参考音频试听" controls preload="none" src="/ref-audio?path=${encodeURIComponent(select.value)}"></audio>` : '';
+}
+$('f_ref').onchange = showRef;
+async function fillRefs(selected) {
+  const current = editing;
+  const refs = await api('/api/refs');
+  if (editing !== current) return;
+  const select = $('f_ref');
+  select.replaceChildren(...refs.map(r => new Option(r.name, r.path)));
+  if (selected && !refs.some(r => r.path === selected)) {
+    // Keep a configured reference key when the model directory is temporarily unavailable.
+    const missing = new Option('原参考音频不可用，请重新选择', selected);
+    missing.disabled = true;
+    select.add(missing, 0);
+  }
+  if (selected) select.value = selected;
+  if (!select.length) select.add(new Option('暂无参考音频，请录制或上传', ''));
+  showRef();
+}
+async function editVoice(id) {
+  const current = {
+    name: '', engine: 'cosyvoice', instruct: '请用亲切有活力的语气说，语速适中。',
+    speed: 1, temperature: .9, top_p: 1, repetition_penalty: 1.1, ref: '', ref_text: '', note: '',
+    ...voices.find(v => v.id === id)
+  };
+  editing = current;
+  $('dlgTitle').textContent = id ? '编辑音色' : '新建音色';
+  $('f_name').value = editing.name;
+  $('f_engine').value = editing.engine;
+  $('f_instruct').value = editing.instruct || '';
+  $('f_speed').value = editing.speed || 1;
+  $('f_temp').value = editing.temperature || .9;
+  $('f_topp').value = editing.top_p || 1;
+  $('f_rep').value = editing.repetition_penalty || 1.1;
+  $('f_reftext').value = editing.ref_text || '';
+  $('f_note').value = editing.note || '';
+  $('f_gptw').value = editing.gpt_weights || '';
+  $('f_vitsw').value = editing.vits_weights || '';
+  $('recHint').textContent = recordHint;
+  $('formError').textContent = '';
+  $('recBtn').disabled = !canRecord;
+  showRecording(false);
+  engineUI();
+  syncVals();
+  await fillRefs(editing.ref);
+  if (editing !== current) return;
+  dialog.showModal();
+  dialog.querySelector('.dialog-body').scrollTop = 0;
+}
+$('newVoice').onclick = () => editVoice().catch(showError);
+$('closeDlg').onclick = $('cancel').onclick = () => dialog.close();
+dialog.oninput = () => { $('formError').textContent = ''; };
+
+async function saveVoice() {
+  const current = editing;
+  const voice = {
+    ...editing, name: $('f_name').value.trim(), engine: $('f_engine').value,
+    instruct: $('f_instruct').value, speed: +$('f_speed').value, temperature: +$('f_temp').value,
+    top_p: +$('f_topp').value, repetition_penalty: +$('f_rep').value, ref: $('f_ref').value,
+    ref_text: $('f_reftext').value, note: $('f_note').value,
+    gpt_weights: $('f_gptw').value.trim(), vits_weights: $('f_vitsw').value.trim()
+  };
+  if (!voice.name) {
+    $('formError').textContent = '给音色起个名字';
+    $('f_name').focus();
+    return;
+  }
+  $('saveVoice').disabled = true;
+  try {
+    await post('/api/voices', voice);
+    if (editing === current) dialog.close();
+    loadVoices().catch(showError);
+    refreshStatus();
+  } catch (e) {
+    if (editing === current) $('formError').textContent = e.message;
+    else showError(e);
+  } finally {
+    if (editing === current) $('saveVoice').disabled = false;
+  }
+}
+$('saveVoice').onclick = saveVoice;
+async function delVoice(id) {
+  if (!confirm('删掉这个音色？')) return;
+  await api('/api/voices/' + encodeURIComponent(id), { method: 'DELETE' });
+  await loadVoices();
+}
+
+// Do not let a late upload or a microphone permission prompt update another edit.
+async function sendAudio(blob, name) {
+  const current = editing;
+  $('recHint').textContent = '正在保存参考音频…';
+  $('uploadBtn').disabled = $('recBtn').disabled = $('saveVoice').disabled = true;
+  try {
+    const result = await api('/api/upload-ref', {
+      method: 'POST', headers: {'x-name': encodeURIComponent(name)}, body: blob
+    });
+    if (editing !== current) return;
+    await fillRefs(result.path);
+    if (editing !== current) return;
+    $('recHint').textContent = '参考音频已保存：' + result.name + '，点保存音色即可。';
+  } catch (e) {
+    if (editing === current) $('recHint').textContent = e.message;
+  } finally {
+    if (editing === current) {
+      $('recBtn').disabled = !canRecord;
+      $('uploadBtn').disabled = $('saveVoice').disabled = false;
+    }
+  }
+}
+$('uploadBtn').onclick = () => $('fileIn').click();
+$('fileIn').onchange = async event => {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = '';
+  if (file) await sendAudio(file, file.name.replace(/\.[^.]+$/, ''));
+};
+
+function showRecording(active) {
+  $('recBtn').classList.toggle('rec-on', active);
+  $('recBtn').querySelector('span').textContent = active ? '停止录音' : '录制参考音频';
+  $('uploadBtn').disabled = $('saveVoice').disabled = active;
+}
+async function toggleRec() {
+  if (recorder?.state === 'recording') {
+    recorder.stop();
+    return;
+  }
+  let stream;
+  const current = editing;
+  try {
+    $('recBtn').disabled = true;
+    $('recHint').textContent = '正在打开麦克风，请在浏览器中允许录音。';
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (editing !== current) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    const chunks = [];
+    const session = new MediaRecorder(stream);
+    recorder = session;
+    session.ondataavailable = e => chunks.push(e.data);
+    session.onstop = () => {
+      stream.getTracks().forEach(track => track.stop());
+      if (recorder !== session) return;
+      recorder = null;
+      showRecording(false);
+      const name = '录音-' + new Date().toTimeString().slice(0, 5).replace(':', '');
+      sendAudio(new Blob(chunks, {type: session.mimeType}), name);
+    };
+    session.start();
+    showRecording(true);
+    $('recHint').textContent = '正在录音，读一两句自然的话，10 秒左右最好。';
+  } catch (e) {
+    stream?.getTracks().forEach(track => track.stop());
+    if (editing === current) $('recHint').textContent = '麦克风打不开（' + e.name + '）。请检查麦克风权限，或上传录好的音频文件。';
+  } finally {
+    if (editing === current) $('recBtn').disabled = false;
+  }
+}
+$('recBtn').onclick = toggleRec;
+dialog.onclose = () => {
+  editing = null;
+  $('refPlayer').replaceChildren();
+  if (recorder) {
+    if (recorder.state === 'recording') recorder.stop();
+    recorder.stream.getTracks().forEach(track => track.stop());
+    recorder = null;
+    showRecording(false);
+  }
+};
+
+refreshStatus();
+loadVoices().catch(showError);
+loadHistory().catch(showError);
+setInterval(refreshStatus, 5000);
+</script>
+</body>
+</html>
