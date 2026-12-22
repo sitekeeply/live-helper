@@ -1,0 +1,7 @@
+# 工作台本体直接依赖（通常已包含在 CosyVoice venv 中）
+# CosyVoice / GPT-SoVITS 引擎及其依赖按各自项目单独安装，不在此列
+fastapi
+uvicorn
+torch
+torchaudio
+# gpt_worker.py 在 GPT-SoVITS venv 中运行，另需 numpy / soundfile（其 venv 已含）
