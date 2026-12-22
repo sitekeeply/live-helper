@@ -150,9 +150,20 @@ async fn status(State(a): State<App>) -> Json<Value> {
     let g = a.engines[1].status();
     let engines = a.engines.iter().map(Engine::info).collect::<Vec<_>>();
     let install = a.setup.status();
-    Json(
-        json!({"version": VERSION, "install": install, "engines": engines, "cosy":c.label,"gpt":g.label,"cosy_ready_s":c.ready_s,"gpt_ready_s":g.ready_s,"busy":a.gen.available_permits()==0,"cached_refs":c.cached,"gpt_weights":g.weights,"emotions":EMOTIONS.iter().map(|e|e.0).collect::<Vec<_>>(),"settings":a.db.lock().unwrap().settings,"uptime_s":a.since.elapsed().as_secs()}),
-    )
+    Json(json!({
+        "version": VERSION, "install": install, "engines": engines,
+        "cosy": c.label, "gpt": g.label, "cosy_ready_s": c.ready_s, "gpt_ready_s": g.ready_s,
+        "busy": a.gen.available_permits() == 0, "cached_refs": c.cached, "gpt_weights": g.weights,
+        "emotions": EMOTIONS.iter().map(|e| e.0).collect::<Vec<_>>(),
+        "settings": a.db.lock().unwrap().settings,
+        "uptime_s": a.since.elapsed().as_secs()
+    }))
+}
+async fn retry_install(State(a): State<App>) -> R<Json<Value>> {
+    if !managed::Setup::retry(a) {
+        return Err(Fault(StatusCode::CONFLICT, "当前没有失败的安装任务"));
+    }
+    Ok(Json(json!({"ok":true})))
 }
 async fn settings(
     State(a): State<App>,
@@ -563,7 +574,14 @@ fn run(
     #[cfg(windows)]
     service::contain_children()?;
     let setup = managed::Setup::configure(managed)?;
-    tokio::runtime::Runtime::new()?.block_on(serve(addr, setup, ready, stop))
+    let runtime = tokio::runtime::Runtime::new()?;
+    let result = runtime.block_on(serve(addr, setup, ready, stop));
+    // Windows subprocess pipe reads can block until the last installer descendant
+    // exits. Bound shutdown so the SCM can finish stopping this process and the
+    // job object can release every descendant, even mid-download.
+    #[cfg(windows)]
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    result
 }
 
 async fn serve(
@@ -593,6 +611,7 @@ async fn serve(
         )
         .route("/api/status", get(status))
         .route("/api/settings", post(settings))
+        .route("/api/install/retry", post(retry_install))
         .route("/api/voices", get(voices).post(voice_save))
         .route("/api/voices/{id}", axum::routing::delete(voice_delete))
         .route(

@@ -1,12 +1,13 @@
 """Package the tested Rust binary and uv. Never package local state or Python environments."""
+
 import argparse
 import importlib.metadata
-from pathlib import Path
 import shutil
 import subprocess
 import sysconfig
 import tarfile
 import tempfile
+from pathlib import Path
 
 from build_msi import build_msi
 from semver import version_tuple
@@ -45,7 +46,9 @@ def build_deb(stage, version, work, dist):
         f"Package: tts-workbench\nVersion: {version}\nArchitecture: amd64\n"
         "Maintainer: sitekeeply <336118877+claire202609@users.noreply.github.com>\n"
         "Depends: libc6 (>= 2.35), libgcc-s1, ca-certificates, systemd, libgomp1, libstdc++6\n"
-        "Description: Local voice and speech synthesis web console\n", encoding="utf-8")
+        "Description: Local voice and speech synthesis web console\n",
+        encoding="utf-8",
+    )
     shutil.copytree(stage, package / "usr/lib/tts-workbench")
     services = package / "lib/systemd/system"
     services.mkdir(parents=True)
@@ -58,8 +61,10 @@ def build_deb(stage, version, work, dist):
         script = control / name
         script.write_text("#!/bin/sh\nset -eu\n[ -d /run/systemd/system ] || exit 0\n" + commands + "\n")
         script.chmod(0o755)
-    subprocess.run(["dpkg-deb", "--build", "--root-owner-group", package,
-                    dist / f"tts-workbench_{version}_amd64.deb"], check=True)
+    subprocess.run(
+        ["dpkg-deb", "--build", "--root-owner-group", package, dist / f"tts-workbench_{version}_amd64.deb"],
+        check=True,
+    )
 
 
 def build(target, version):

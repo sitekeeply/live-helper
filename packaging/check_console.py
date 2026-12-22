@@ -1,4 +1,5 @@
 """Check the installed service over HTTP while first-run provisioning is in progress."""
+
 import json
 import os
 import time

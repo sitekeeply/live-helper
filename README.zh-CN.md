@@ -19,7 +19,7 @@
 
 安装包包含服务程序和 uv。首次运行需联网下载 Python 3.10、FFmpeg、独立的依赖环境、[Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) 和 [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS)。公开模型及语言资源约 7.5 GB，另需为依赖、缓存和生成音频留出空间。安装器会校验固定版本源码包和模型文件。默认使用公开样音和基础权重，发布包不含个人录音、训练数据或微调权重。请遵守上游项目和模型的使用条款。
 
-Windows 和 Linux 检测到可用的 `nvidia-smi` 时会选择 CUDA 依赖。要强制使用 CPU，在 `.env` 中设置 `TTS_WB_DEVICE=cpu` 后重启服务。macOS 使用 CPU。安装失败时请查看 `runtime/install.log`，检查网络与磁盘空间，重启服务可继续下载。安装期间仍能打开控制台。
+Windows 和 Linux 检测到可用的 `nvidia-smi` 时会选择 CUDA 依赖。要强制使用 CPU，在 `.env` 中设置 `TTS_WB_DEVICE=cpu` 后重启服务。macOS 使用 CPU。安装失败时请查看 `runtime/install.log`，检查网络与磁盘空间后，在控制台点击「重试安装」继续下载。安装期间仍能打开控制台。
 
 | 安装方式 | 数据所在目录 | 重启方式 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Windows 和 Linux 检测到可用的 `nvidia-smi` 时会选择 CUDA 依赖。要
 ## 音色与生成历史
 
 - 在「我的音色」中新建或编辑，选择引擎、参考音频、语速和情绪指令或采样参数。请使用有权使用的录音。GPT 的参考文字要与录音一致。可信的自定义 `.ckpt` 和 `.pth` 放到 `data/weights/`，界面只填文件名。
-- 单次上传最多 24 MiB，保留前 120 秒并转为 16 kHz 单声道 WAV。直接录音需要 localhost 或受信任的 HTTPS。引擎预加载开关会自动保存，预热音频不写入历史。
+- 单次上传最多 24 MiB，保留前 120 秒并转为 16 kHz 单声道 WAV。直接录音需要 localhost 或受信任的 HTTPS。引擎预加载开关会自动保存，预热音频不写入历史。内存有限时，可以在「引擎设置」关闭一个或两个引擎的预加载，重启后改为按需加载。
 - 输入 1 至 1000 字，点击「生成试听」。界面显示最近 50 条生成记录。删除单条会一起删除主机上的对应 WAV。「清空全部」也会删除 50 条以外的记录和 WAV，已下载的副本和参考音频不受影响。
 
 ## 一键导出音色 API
@@ -48,6 +48,13 @@ curl --fail --silent --show-error "$TTS_URL" \
 
 curl --fail --silent --show-error --get "$TTS_URL" \
   --data-urlencode 'text=你好，欢迎收听。' -o speech.wav
+```
+
+在 PowerShell 中，将完整地址存入 `$env:TTS_URL` 后调用。
+
+```powershell
+$body = [Text.Encoding]::UTF8.GetBytes('{"text":"你好，欢迎收听。"}')
+Invoke-WebRequest -Uri $env:TTS_URL -Method Post -ContentType "application/json" -Body $body -OutFile speech.wav
 ```
 
 每条链接固定导出时已保存的参数。后续编辑音色不改变旧链接，请保留相应的引擎、参考音频和权重文件。可单独「撤销」某条链接，删除音色会撤销其全部链接。密钥无效或过期返回 `401`，已有任务正在生成返回 `409`，引擎不可用返回 `503`。API 使用临时 WAV，不把调用文本和音频写入网页历史。

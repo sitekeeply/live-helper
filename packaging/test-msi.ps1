@@ -10,7 +10,12 @@ function Invoke-WorkbenchMsi([string]$Verb) {
     $log = Join-Path $env:RUNNER_TEMP ("workbench-" + $Verb.Substring(1) + ".log")
     $process = Start-Process msiexec.exe -ArgumentList @(
         $Verb, ('"' + $package + '"'), '/qn', '/norestart', '/L*v', ('"' + $log + '"')
-    ) -PassThru -Wait
+    ) -PassThru -WindowStyle Hidden
+    if (!$process.WaitForExit(90000)) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        if (Test-Path $log) { Get-Content -LiteralPath $log -Tail 40 }
+        throw "MSI $Verb timed out"
+    }
     if ($process.ExitCode -notin 0,3010) {
         Select-String -LiteralPath $log -Pattern 'Return value 3|Error \d+' -Context 10,1
         throw "MSI $Verb failed with exit code $($process.ExitCode)"
@@ -27,8 +32,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installed console is unavailable' }
     Set-Content -LiteralPath (Join-Path $state 'data\preserve.txt') -Value 'test'
     Restart-Service TTSWorkbench
+    $restarted = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"
+    if ($restarted.State -ne 'Running' -or $restarted.ProcessId -eq $svc.ProcessId) {
+        throw 'The service did not restart'
+    }
     python packaging/check_console.py
     if ($LASTEXITCODE -ne 0) { throw 'Console did not recover after a restart' }
+} catch {
+    Get-Service TTSWorkbench -ErrorAction SilentlyContinue | Format-List Status,Name,StartType
+    foreach ($name in @('service-error.log', 'runtime\install.log')) {
+        $file = Join-Path $state $name
+        if (Test-Path $file) { Get-Content -LiteralPath $file -Tail 20 }
+    }
+    throw
 } finally {
     Invoke-WorkbenchMsi '/x'
 }

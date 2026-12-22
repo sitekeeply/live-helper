@@ -1,20 +1,18 @@
 import hashlib
-from io import BytesIO
 import json
-import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
 
-PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
-sys.path.insert(0, str(PACKAGING / "runtime"))
-sys.path.insert(0, str(PACKAGING))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging/runtime"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
 import install
-from build_msi import make_source, NS
+from build_msi import NS, make_source
 from build_native import assets
 
 
@@ -42,11 +40,16 @@ class Download(unittest.TestCase):
 
     def test_alternate_source_must_match_checksum(self):
         self.file.write_bytes(b"old")
+
         def invalid(*args, **kwargs):
             response = BytesIO(b"tampered")
             response.status = 200
             return response
-        with patch.object(install, "urlopen", side_effect=invalid) as get, patch.object(install.time, "sleep"):
+
+        with (
+            patch.object(install, "urlopen", side_effect=invalid) as get,
+            patch.object(install.time, "sleep"),
+        ):
             with self.assertRaisesRegex(OSError, "checksum"):
                 install.fetch("https://first.example", self.file, self.sha, 8, "https://second.example")
         self.assertEqual(get.call_args_list[1][0][0].full_url, "https://second.example")
@@ -64,8 +67,16 @@ class Download(unittest.TestCase):
         models = json.loads((install.HERE / "models.json").read_text(encoding="utf-8"))
         self.assertEqual(len(models), 2)
         files = {key for model in models for key in model["files"]}
-        self.assertTrue({"llm.pt", "flow.pt", "s1v3.ckpt", "v2Pro/s2Gv2ProPlus.pth",
-                         "sv/pretrained_eres2netv2w24s4ep4.ckpt"} <= files)
+        self.assertTrue(
+            {
+                "llm.pt",
+                "flow.pt",
+                "s1v3.ckpt",
+                "v2Pro/s2Gv2ProPlus.pth",
+                "sv/pretrained_eres2netv2w24s4ep4.ckpt",
+            }
+            <= files
+        )
         for model in models:
             self.assertRegex(model["revision"], r"^[a-f0-9]{40}$")
             for size, sha in model["files"].values():

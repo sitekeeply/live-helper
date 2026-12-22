@@ -429,6 +429,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .link-row .hint { display: block; overflow-wrap: anywhere }
 .revoke { font-size: 13px; flex: none; min-height: 36px; padding: 0 6px }
 #installNotice { margin-top: 18px; background: var(--tint); padding: 12px 16px; border-radius: 12px; font-size: 14px; color: var(--purple) }
+#retryInstall { margin-left: 8px; font-weight: 600; min-height: 32px; color: var(--purple); text-decoration: underline }
 #otherEngines { overflow-wrap: anywhere; max-height: 140px; overflow-y: auto }
 
 /* Voice editor */
@@ -651,7 +652,10 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   </div>
 </header>
 
-<p class="frame" id="installNotice" role="status" hidden></p>
+<div class="frame" id="installNotice" hidden>
+  <span id="installMessage" role="status"></span>
+  <button id="retryInstall" hidden>重试安装</button>
+</div>
 <main class="frame">
   <section class="studio panel" aria-labelledby="studioTitle">
     <div class="intro">
@@ -980,8 +984,20 @@ function updateEngines(st) {
   const notice = $('installNotice');
   notice.hidden = !st.install;
   notice.dataset.failed = String(!!st.install?.failed);
-  notice.textContent = st.install?.message || '';
+  $('installMessage').textContent = st.install?.message || '';
+  $('retryInstall').hidden = !st.install?.failed;
 }
+$('retryInstall').onclick = async () => {
+  $('retryInstall').disabled = true;
+  try {
+    await post('/api/install/retry', {});
+    await refreshStatus();
+  } catch (e) {
+    $('installMessage').textContent = e.message;
+  } finally {
+    $('retryInstall').disabled = false;
+  }
+};
 const preloads = [$('preCosy'), $('preGpt')];
 let savingSettings = false;
 function setPreloads(settings) {

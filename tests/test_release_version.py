@@ -1,8 +1,10 @@
 import sys
 import unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
 from semver import bump_for, merged_pull_requests, next_version, version_tuple
+
 
 class ReleaseVersionTest(unittest.TestCase):
     def test_patch_and_legacy(self):
@@ -24,10 +26,17 @@ class ReleaseVersionTest(unittest.TestCase):
             bump_for(["release:minor", "release:major"])
 
     def test_direct_push_and_unmerged_pr_do_not_qualify(self):
-        good = {"merge_commit_sha":"abc","merged_at":"2026-12-19T00:00:00Z",
-                "base":{"ref":"main","repo":{"full_name":"sitekeeply/project"}}}
-        candidate = [dict(good, merge_commit_sha="old"), dict(good, merged_at=None),
-                     dict(good, base={"ref":"dev","repo":{"full_name":"sitekeeply/project"}}), good]
-        self.assertEqual(merged_pull_requests(candidate,"new","sitekeeply/project"),[])
-        self.assertEqual(merged_pull_requests(candidate,"abc","other/project"),[])
-        self.assertEqual(merged_pull_requests(candidate,"abc","sitekeeply/project"),[good])
+        good = {
+            "merge_commit_sha": "abc",
+            "merged_at": "2026-12-19T00:00:00Z",
+            "base": {"ref": "main", "repo": {"full_name": "sitekeeply/project"}},
+        }
+        candidate = [
+            dict(good, merge_commit_sha="old"),
+            dict(good, merged_at=None),
+            dict(good, base={"ref": "dev", "repo": {"full_name": "sitekeeply/project"}}),
+            good,
+        ]
+        self.assertEqual(merged_pull_requests(candidate, "new", "sitekeeply/project"), [])
+        self.assertEqual(merged_pull_requests(candidate, "abc", "other/project"), [])
+        self.assertEqual(merged_pull_requests(candidate, "abc", "sitekeeply/project"), [good])

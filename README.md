@@ -19,7 +19,7 @@ Download a package from [GitHub Releases](https://github.com/sitekeeply/tts-work
 
 The installer includes the server and uv. First start needs internet access for Python 3.10, FFmpeg, isolated dependencies, [Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) and [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS). The public models and language resources alone are about 7.5 GB. Allow additional disk space for packages, caches and WAVs. Source archives and weights are pinned and verified. The defaults use a public sample clip and base weights. No private training data, personal recordings or fine-tuned weights ship in a release. Check the upstream terms for your use case.
 
-On Linux and Windows the installer selects CUDA wheels if it detects NVIDIA hardware via `nvidia-smi`. To force CPU installation, set `TTS_WB_DEVICE=cpu` and restart the service. macOS uses CPU. If installation fails, check `runtime/install.log`, fix network or disk issues and restart the service to resume. The web server remains accessible.
+On Linux and Windows the installer selects CUDA wheels if it detects NVIDIA hardware via `nvidia-smi`. To force CPU installation, set `TTS_WB_DEVICE=cpu` and restart the service. macOS uses CPU. If installation fails, check `runtime/install.log`, fix network or disk issues and click **重试安装** to resume. The web server remains accessible.
 
 | Installation | State directory | Restart |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Put optional settings in `.env` inside the state directory and restart. See [.en
 ## Voices and audio
 
 - In **我的音色**, create or edit a voice. Select an engine, reference audio, speed and instructions or sampling parameters. Use recordings you have permission to use. For GPT-SoVITS, match the transcript to the reference clip. Put optional trusted `.ckpt` and `.pth` files in `data/weights/` and enter only their filenames.
-- Upload up to 24 MiB per clip. The server converts the first 120 seconds to 16 kHz mono WAV. Microphone access needs localhost or trusted HTTPS. Preload settings persist. Warm-up audio stays out of history.
+- Upload up to 24 MiB per clip. The server converts the first 120 seconds to 16 kHz mono WAV. Microphone access needs localhost or trusted HTTPS. Preload settings persist. Warm-up audio stays out of history. On machines with limited memory, turn off one or both preloads in **引擎设置** before restarting. Disabled engines load on demand.
 - Enter 1–1,000 characters and choose **生成试听**. The console shows the latest 50 generations. Deleting a record removes its WAV from the host. Clearing history also deletes older records beyond those 50, leaving reference clips and downloaded copies alone.
 
 ## Export a callable TTS URL
@@ -48,6 +48,13 @@ curl --fail --silent --show-error "$TTS_URL" \
 
 curl --fail --silent --show-error --get "$TTS_URL" \
   --data-urlencode 'text=你好，欢迎收听。' -o speech.wav
+```
+
+PowerShell users can call the same URL stored in `$env:TTS_URL`.
+
+```powershell
+$body = [Text.Encoding]::UTF8.GetBytes('{"text":"你好，欢迎收听。"}')
+Invoke-WebRequest -Uri $env:TTS_URL -Method Post -ContentType "application/json" -Body $body -OutFile speech.wav
 ```
 
 Only `text` is accepted as synthesis input. Each URL captures the saved voice parameters at export. Editing the voice leaves older URLs unchanged. Keep the referenced audio, engine and weights available. Revoke individual links with **撤销**. Deleting the voice revokes all its links. Invalid or expired keys return `401`, concurrent generation returns `409`, and an unavailable engine returns `503`. API calls use temporary WAVs and do not populate console history.

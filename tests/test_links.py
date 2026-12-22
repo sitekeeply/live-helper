@@ -1,13 +1,14 @@
 """Public WAV links and a third engine, over a real socket and worker process."""
+
 import contextlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
 import unittest
+from pathlib import Path
 from urllib import error, parse, request
 
 from smoke import BIN, put, service_directory
@@ -33,15 +34,28 @@ class VoiceLinks(unittest.TestCase):
         self.root = Path(stack.enter_context(service_directory()))
         self.job = self.root / "received.json"
         script = put(self.root, "adapter demo.py", ADAPTER)
-        config = [{"id": "reader", "name": "Reader 语音",
-                   "command": [sys.executable, "-u", str(script), str(self.job)]}]
+        config = [
+            {
+                "id": "reader",
+                "name": "Reader 语音",
+                "command": [sys.executable, "-u", str(script), str(self.job)],
+            }
+        ]
         self.config = put(self.root, "engines.json", json.dumps(config))
         put(self.root, "data/settings.json", '{"preload_cosy":false,"preload_gpt":false}')
         self.start()
-        self.voice = self.api("/api/voices", {
-            "engine": "reader", "name": "早报", "speed": 1.25, "instruct": "早间新闻",
-            "temperature": 0.65, "top_p": 0.7, "repetition_penalty": 1.2,
-        })
+        self.voice = self.api(
+            "/api/voices",
+            {
+                "engine": "reader",
+                "name": "早报",
+                "speed": 1.25,
+                "instruct": "早间新闻",
+                "temperature": 0.65,
+                "top_p": 0.7,
+                "repetition_penalty": 1.2,
+            },
+        )
         self.path = "/api/voices/" + self.voice["id"]
         self.links = self.path + "/links"
 
@@ -52,7 +66,10 @@ class VoiceLinks(unittest.TestCase):
         env = dict(os.environ, TTS_WB_HOME=str(self.root), TTS_WB_ENGINES=str(self.config))
         self.process = subprocess.Popen(
             [BIN, "--host", "127.0.0.1", "--port", self.base.rsplit(":", 1)[1]],
-            env=env, cwd=self.root, stdout=subprocess.DEVNULL)
+            env=env,
+            cwd=self.root,
+            stdout=subprocess.DEVNULL,
+        )
         self.addCleanup(self.stop)
         for _ in range(100):
             try:
@@ -62,9 +79,10 @@ class VoiceLinks(unittest.TestCase):
                 time.sleep(0.05)
         else:
             self.fail("Server did not start")
-        self.assertEqual(status["engines"][-1], {
-            "id": "reader", "name": "Reader 语音", "requires_reference": False, "status": "未加载"
-        })
+        self.assertEqual(
+            status["engines"][-1],
+            {"id": "reader", "name": "Reader 语音", "requires_reference": False, "status": "未加载"},
+        )
         self.assertNotIn(str(self.root), json.dumps(status))
 
     def stop(self):

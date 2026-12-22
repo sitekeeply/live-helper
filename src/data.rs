@@ -344,6 +344,12 @@ impl Db {
     }
 
     pub fn load(p: &Paths) -> Result<Self> {
+        // A fresh managed install uses the public CosyVoice sample as its
+        // default. Avoid two identical presets, keeping both reference keys
+        // available to existing voices and installations with custom samples.
+        let same_sample = env_path("COSYVOICE_DIR").is_some_and(|dir| {
+            env_path("TTS_WB_COSY_REF") == Some(dir.join("asset/zero_shot_prompt.wav"))
+        });
         let mut defaults = vec![];
         for (id, n, e, r) in [
             ("opt1", "CosyVoice 默认音色", "cosyvoice", "default-cosy"),
@@ -355,6 +361,9 @@ impl Db {
                 "builtin-cosy",
             ),
         ] {
+            if same_sample && r == "builtin-cosy" {
+                continue;
+            }
             defaults.push(Voice {
                 id: id.into(),
                 name: n.into(),

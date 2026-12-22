@@ -2,9 +2,11 @@ import re
 
 STABLE = re.compile(r"(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)")
 
+
 def version_tuple(tag):
     match = STABLE.fullmatch(tag)
     return tuple(map(int, match.groups())) if match else None
+
 
 def bump_for(labels):
     labels = set(labels)
@@ -15,6 +17,7 @@ def bump_for(labels):
     if "release:minor" in labels:
         return "minor"
     return "patch"
+
 
 def next_version(tags, bump):
     versions = [v for tag in tags if (v := version_tuple(tag)) is not None]
@@ -27,7 +30,13 @@ def next_version(tags, bump):
         return f"{major}.{minor}.{patch + 1}"
     raise ValueError("Unrecognized release bump")
 
+
 def merged_pull_requests(prs, source, repo):
-    return [pr for pr in prs if pr.get("merge_commit_sha") == source and pr.get("merged_at")
-            and pr.get("base", {}).get("ref") == "main"
-            and pr.get("base", {}).get("repo", {}).get("full_name") == repo]
+    return [
+        pr
+        for pr in prs
+        if pr.get("merge_commit_sha") == source
+        and pr.get("merged_at")
+        and pr.get("base", {}).get("ref") == "main"
+        and pr.get("base", {}).get("repo", {}).get("full_name") == repo
+    ]

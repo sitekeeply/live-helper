@@ -1,26 +1,39 @@
 """Install the public, inference-only runtimes into the service's private state directory."""
+
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
-from http.client import HTTPException
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
+import zipfile
+from http.client import HTTPException
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-import zipfile
 
 HERE = Path(__file__).resolve().parent
 SOURCES = [
-    ("CosyVoice", "FunAudioLLM/CosyVoice", "06becc8476ae40d1cb9afe8143e7311e650a301c",
-     "7b311c902a4a7a0024ef23104354e690517bab13f2f7e1ab6967f2e01c74af10"),
-    ("CosyVoice/third_party/Matcha-TTS", "shivammehta25/Matcha-TTS", "dd9105b34bf2be2230f4aa1e4769fb586a3c824e",
-     "59c43afae79110e4057eaa43f45b5558b556435da8fc85eab83f0c819ba3358d"),
-    ("GPT-SoVITS", "RVC-Boss/GPT-SoVITS", "d7c2210da8c013e81a94bfc7b811a477c99fd506",
-     "467fc3baf29e9423d8741270b243cc78510773843db811eeafd47215c1e56d9c"),
+    (
+        "CosyVoice",
+        "FunAudioLLM/CosyVoice",
+        "06becc8476ae40d1cb9afe8143e7311e650a301c",
+        "7b311c902a4a7a0024ef23104354e690517bab13f2f7e1ab6967f2e01c74af10",
+    ),
+    (
+        "CosyVoice/third_party/Matcha-TTS",
+        "shivammehta25/Matcha-TTS",
+        "dd9105b34bf2be2230f4aa1e4769fb586a3c824e",
+        "59c43afae79110e4057eaa43f45b5558b556435da8fc85eab83f0c819ba3358d",
+    ),
+    (
+        "GPT-SoVITS",
+        "RVC-Boss/GPT-SoVITS",
+        "d7c2210da8c013e81a94bfc7b811a477c99fd506",
+        "467fc3baf29e9423d8741270b243cc78510773843db811eeafd47215c1e56d9c",
+    ),
 ]
 NLTK = {
     "corpora/cmudict": "d07cca47fd72ad32ea9d8ad1219f85301eeaf4568f8b6b73747506a71fb5afd6",
@@ -86,11 +99,12 @@ def fetch(url, destination, sha, size=None, fallback=None):
             if attempt == 3:
                 raise
             print(f"Retrying {destination.name}: {exc}", file=sys.stderr)
-            time.sleep(2 ** attempt)
+            time.sleep(2**attempt)
 
 
 def unpack(archive, directory):
     """Only copy regular files below the archive's enclosing folder. Skip symlinks."""
+
     def copy(name, stream):
         relative = PurePosixPath(name)
         if relative.is_absolute() or ".." in relative.parts or "\\" in name or ":" in name:
@@ -118,6 +132,7 @@ def unpack(archive, directory):
 
 def adapt_sources(root):
     """Defer training/UI imports that require native build tools or another web server."""
+
     def edit(path, replacements):
         source = path.read_text(encoding="utf-8")
         for original, new in replacements:
@@ -126,19 +141,32 @@ def adapt_sources(root):
             source = source.replace(original, new)
         path.write_text(source, encoding="utf-8")
 
-    edit(root / "CosyVoice/cosyvoice/dataset/processor.py", [
-        ("import pyworld as pw\n", ""),
-        ("    frame_period = hop_size * 1000 / sample_rate",
-         "    import pyworld as pw\n    frame_period = hop_size * 1000 / sample_rate"),
-    ])
+    edit(
+        root / "CosyVoice/cosyvoice/dataset/processor.py",
+        [
+            ("import pyworld as pw\n", ""),
+            (
+                "    frame_period = hop_size * 1000 / sample_rate",
+                "    import pyworld as pw\n    frame_period = hop_size * 1000 / sample_rate",
+            ),
+        ],
+    )
     gpt = root / "GPT-SoVITS"
-    edit(gpt / "tools/my_utils.py", [
-        ("import gradio as gr\n", ""), ("import pandas as pd\n", ""),
-        ("def check_for_existance(file_list: list = None, is_train=False, is_dataset_processing=False):",
-         "def check_for_existance(file_list: list = None, is_train=False, is_dataset_processing=False):\n    import gradio as gr"),
-        ("def check_details(path_list=None, is_train=False, is_dataset_processing=False):",
-         "def check_details(path_list=None, is_train=False, is_dataset_processing=False):\n    import gradio as gr\n    import pandas as pd"),
-    ])
+    edit(
+        gpt / "tools/my_utils.py",
+        [
+            ("import gradio as gr\n", ""),
+            ("import pandas as pd\n", ""),
+            (
+                "def check_for_existance(file_list: list = None, is_train=False, is_dataset_processing=False):",
+                "def check_for_existance(file_list: list = None, is_train=False, is_dataset_processing=False):\n    import gradio as gr",
+            ),
+            (
+                "def check_details(path_list=None, is_train=False, is_dataset_processing=False):",
+                "def check_details(path_list=None, is_train=False, is_dataset_processing=False):\n    import gradio as gr\n    import pandas as pd",
+            ),
+        ],
+    )
     # jieba has the same segmentation API without a C++ compiler dependency.
     for name in ("chinese.py", "chinese2.py", "tone_sandhi.py"):
         path = gpt / "GPT_SoVITS/text" / name
@@ -157,16 +185,24 @@ def install_sources(root):
 
 def install_language_data(root):
     gpt = root / "GPT-SoVITS/GPT_SoVITS"
-    archive = fetch("https://www.modelscope.cn/models/kamiorinn/g2pw/resolve/master/G2PWModel_1.1.zip",
-                    root / "archives/g2pw.zip",
-                    "b116f6930a7ee55eef6576a8d8e14bf40c1106583439e8ae924b901512379c64")
+    archive = fetch(
+        "https://www.modelscope.cn/models/kamiorinn/g2pw/resolve/master/G2PWModel_1.1.zip",
+        root / "archives/g2pw.zip",
+        "b116f6930a7ee55eef6576a8d8e14bf40c1106583439e8ae924b901512379c64",
+    )
     unpack(archive, gpt / "text/G2PWModel")
-    fetch("https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin",
-          gpt / "pretrained_models/fast_langdetect/lid.176.bin",
-          "7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e", 131266198)
+    fetch(
+        "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin",
+        gpt / "pretrained_models/fast_langdetect/lid.176.bin",
+        "7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e",
+        131266198,
+    )
     for key, sha in NLTK.items():
-        archive = fetch(f"https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/{key}.zip",
-                        root / "archives" / (Path(key).name + ".zip"), sha)
+        archive = fetch(
+            f"https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/{key}.zip",
+            root / "archives" / (Path(key).name + ".zip"),
+            sha,
+        )
         unpack(archive, root / "nltk_data" / key)
 
 
@@ -180,28 +216,44 @@ def install_models(root):
             fallback = None
             if model.get("modelscope_revision") and not os.environ.get("HF_ENDPOINT"):
                 fallback = source
-                source = (f"https://www.modelscope.cn/models/{model['repository']}/resolve/"
-                          f"{model['modelscope_revision']}/{quote(name)}")
+                source = (
+                    f"https://www.modelscope.cn/models/{model['repository']}/resolve/"
+                    f"{model['modelscope_revision']}/{quote(name)}"
+                )
             fetch(source, root / model["directory"] / name, sha, size, fallback)
 
 
 def install_packages(root, uv):
     device = os.environ.get("TTS_WB_DEVICE", "auto")
-    cuda = device.startswith("cuda") or (device == "auto" and shutil.which("nvidia-smi") and
-           subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0)
+    cuda = device.startswith("cuda") or (
+        device == "auto"
+        and shutil.which("nvidia-smi")
+        and subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0
+    )
     for name, label, backend in [("cosy", "Fun-CosyVoice3", "cu121"), ("gpt", "GPT-SoVITS", "cu124")]:
         report(f"正在安装 {label} 的 Python 依赖")
         env = root / name
         python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if not python.is_file():
             subprocess.run([uv, "venv", "--allow-existing", "--python", sys.executable, env], check=True)
-        command = [uv, "pip", "install", "--python", python, "-b", HERE / "build.txt", "-r", HERE / f"{name}.txt"]
+        command = [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            python,
+            "-b",
+            HERE / "build.txt",
+            "-r",
+            HERE / f"{name}.txt",
+        ]
         if sys.platform != "darwin":
             command.extend(["--torch-backend", backend if cuda else "cpu"])
         subprocess.run(command, check=True)
         if name == "cosy":
-            path = subprocess.check_output([python, "-c",
-                "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"], text=True).strip()
+            path = subprocess.check_output(
+                [python, "-c", "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"], text=True
+            ).strip()
             (root / "bin").mkdir(exist_ok=True)
             shutil.copy(path, root / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
 

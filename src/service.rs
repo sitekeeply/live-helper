@@ -55,6 +55,10 @@ fn run_service() -> Result<()> {
         ServiceControlHandlerResult::NoError
     })?;
     let report = |state, code| {
+        let pending = matches!(
+            state,
+            ServiceState::StartPending | ServiceState::StopPending
+        );
         handle.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
             current_state: state,
@@ -64,12 +68,8 @@ fn run_service() -> Result<()> {
                 ServiceControlAccept::empty()
             },
             exit_code: ServiceExitCode::Win32(code),
-            checkpoint: if state == ServiceState::StartPending {
-                1
-            } else {
-                0
-            },
-            wait_hint: if state == ServiceState::StartPending {
+            checkpoint: u32::from(pending),
+            wait_hint: if pending {
                 Duration::from_secs(30)
             } else {
                 Duration::ZERO
@@ -91,6 +91,7 @@ fn run_service() -> Result<()> {
             },
             async move {
                 let _ = stopped.changed().await;
+                let _ = report(ServiceState::StopPending, 0);
             },
         )
     })();

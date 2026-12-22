@@ -5,7 +5,7 @@ use crate::{
     schedule_warm, App,
 };
 use anyhow::{bail, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -19,15 +19,13 @@ use tokio::{
     process::Command,
 };
 
+const MODELS: &str = include_str!("../packaging/runtime/models.json");
 const INSTALLER: [(&str, &str); 5] = [
     (
         "install.py",
         include_str!("../packaging/runtime/install.py"),
     ),
-    (
-        "models.json",
-        include_str!("../packaging/runtime/models.json"),
-    ),
+    ("models.json", MODELS),
     ("cosy.txt", include_str!("../packaging/runtime/cosy.txt")),
     ("gpt.txt", include_str!("../packaging/runtime/gpt.txt")),
     ("build.txt", include_str!("../packaging/runtime/build.txt")),
@@ -57,6 +55,22 @@ fn python(root: &Path) -> PathBuf {
     } else {
         "bin/python"
     })
+}
+
+// Fast check at startup. Content hashes are verified when files are installed.
+fn models_present(root: &Path) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Model {
+        directory: String,
+        files: std::collections::HashMap<String, (u64, String)>,
+    }
+    let models: Vec<Model> = serde_json::from_str(MODELS)?;
+    Ok(models.into_iter().all(|model| {
+        let dir = root.join(model.directory);
+        model.files.into_iter().all(|(name, (size, _))| {
+            fs::metadata(dir.join(name)).is_ok_and(|file| file.is_file() && file.len() == size)
+        })
+    }))
 }
 
 impl Setup {
@@ -107,14 +121,17 @@ impl Setup {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<String>(&bytes).ok());
         if installed.as_ref() != Some(&setup.revision)
+            || !models_present(&root)?
             || ![
                 ffmpeg,
                 reference,
                 python(&root.join("cosy")),
                 python(&root.join("gpt")),
-                models.join("s1v3.ckpt"),
-                models.join("v2Pro/s2Gv2ProPlus.pth"),
-                cosy.join("pretrained_models/Fun-CosyVoice3-0.5B/llm.pt"),
+                models.join("fast_langdetect/lid.176.bin"),
+                gpt.join("GPT_SoVITS/text/G2PWModel/g2pW.onnx"),
+                gpt.join("GPT_SoVITS/TTS_infer_pack/TTS.py"),
+                cosy.join("cosyvoice/cli/cosyvoice.py"),
+                cosy.join("third_party/Matcha-TTS/matcha/utils/audio.py"),
             ]
             .iter()
             .all(|f| f.is_file())
@@ -133,6 +150,19 @@ impl Setup {
             message: message.to_owned(),
             failed,
         });
+    }
+
+    pub fn retry(a: App) -> bool {
+        {
+            let mut status = a.setup.progress.lock().unwrap();
+            let Some(progress) = status.as_mut().filter(|p| p.failed) else {
+                return false;
+            };
+            progress.failed = false;
+            progress.message = "正在重新准备语音引擎".into();
+        }
+        Self::start(a);
+        true
     }
 
     pub fn start(a: App) {
@@ -155,7 +185,10 @@ impl Setup {
                     {
                         let _ = writeln!(log, "{err:#}");
                     }
-                    setup.set("语音引擎安装失败，请检查网络、磁盘和 runtime/install.log，重启服务后将自动重试。", true);
+                    setup.set(
+                        "语音引擎安装失败。请检查网络、磁盘空间和 runtime/install.log 后重试。",
+                        true,
+                    );
                 }
             }
         });
