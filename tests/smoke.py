@@ -106,6 +106,7 @@ def run_test():
             s=ready();assert s["cached_refs"]>=5 and s["cosy_ready_s"] is not None and s["gpt_ready_s"] is not None
             assert req("/api/history")==[] and not list((root/"data"/"outputs").glob("*.wav"))
             assert "音色工作台".encode() in req("/",raw=True)
+            assert b"Voice Workbench" in req("/i18n.js", raw=True)
             opts=req("/api/refs");assert all(td not in x["path"] for x in opts)
             assert req("/ref-audio?path=default-cosy",raw=True)[:4]==b"RIFF"
             up=req("/api/upload-ref",(root/"owned-reference.wav").read_bytes(),headers={"x-name":quote("参考上传")})
@@ -115,6 +116,7 @@ def run_test():
             voice=req("/api/voices",voice);assert voice["id"];voice["speed"]=1.1;req("/api/voices",voice)
             for text,v in [("试听",voice),("参考示例",dict(vs[1],gpt_weights="other.ckpt",vits_weights="other.pth"))]:
                 req("/api/voices",v);it=req("/api/generate",{"text":text,"voice_id":v["id"],"emotion":"认真"});assert it["voice"]==v["name"]
+                assert it["voice_id"] == v["id"]
                 assert req("/outputs/"+it["file"],raw=True,headers={"Range":"bytes=0-3"},code=206)==b"RIFF"
             req("/api/generate",{"text":"","voice_id":voice["id"]},code=400)
             req("/api/generate",{"text":"重启测试","voice_id":voice["id"]})

@@ -23,6 +23,7 @@ jobs:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: python3 -c "import json,os,sys; sys.path.insert(0,'packaging'); from semver import bump_for; print(bump_for(json.loads(os.environ['LABELS'])))"
       - run: python3 -m unittest discover -s tests -p 'test_release*.py' -v
+      - run: node --test tests/i18n.test.cjs
       - run: cargo test --locked
   packages:
     # The merge commit is built by release-all.yml. Same-repo branches already built on push.

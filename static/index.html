@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>音色工作台</title>
+<script src="i18n.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%237057ef'/%3E%3Cpath d='M8 16v5m5-10v14m5-18v22m5-16v10m5-7v4' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root {
@@ -18,6 +19,7 @@
   --panel-shadow: 0 4px 16px rgba(41,34,84,.035), 0 1px 3px rgba(41,34,84,.02);
 }
 * { box-sizing: border-box }
+html[lang="en"]:not(.localized) body { visibility: hidden }
 body {
   margin: 0;
   background: #f6f7fb;
@@ -444,7 +446,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .link-row { border-top: 1px solid var(--line); padding: 9px 0; font-size: 14px; justify-content: space-between }
 .link-row .hint { display: block; overflow-wrap: anywhere }
 .revoke { font-size: 13px; flex: none; min-height: 36px; padding: 0 6px }
-#installNotice { margin-top: 18px; background: var(--tint); padding: 12px 16px; border-radius: 12px; font-size: 14px; color: var(--purple) }
+#installNotice { margin-top: 18px; background: var(--tint); padding: 12px 16px; border-radius: 12px; font-size: 14px; color: var(--purple); overflow-wrap: anywhere }
 #retryInstall { margin-left: 8px; font-weight: 600; min-height: 32px; color: var(--purple); text-decoration: underline }
 #otherEngines { overflow-wrap: anywhere; max-height: 140px; overflow-y: auto }
 
@@ -586,6 +588,29 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   #status { gap: 10px }
   .dialog-body, .dialog-head, .dialog-foot { padding: 12px }
 }
+/* English labels need more room, especially when both engines are warming up. */
+html:lang(en) #status { flex-wrap: wrap; row-gap: 5px }
+html:lang(en) :is(h1, summary, .engine) { white-space: nowrap }
+html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, black 45%) }
+@media (max-width: 950px) {
+  html:lang(en) .topbar { flex-wrap: wrap; padding: 14px 0 12px; gap: 12px }
+  html:lang(en) #status { order: 1; width: 100%; padding-left: 4px }
+}
+@media (max-width: 620px), (min-width: 881px) and (max-width: 1050px) {
+  html:lang(en) .intro p span { display: none }
+  html:lang(en) .chip { flex-direction: column; height: 64px; gap: 4px; font-size: 13px }
+}
+@media (max-width: 420px) {
+  html:lang(en) summary span { display: none }
+  html:lang(en) summary { width: 38px; height: 38px; justify-content: center }
+  html:lang(en) .link-controls:has(#linkTTL) { flex-direction: column; align-items: stretch }
+  html:lang(en) #linkTTL { flex: none }
+}
+@media (max-width: 380px) {
+  html:lang(en) .chip { font-size: 12px }
+  html:lang(en) .intro h2 { font-size: 21px }
+  html:lang(en) .soundscape { width: 55% }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important }
 }
@@ -650,7 +675,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
       <span id="busy" hidden>正在生成</span>
     </div>
     <details id="settings">
-      <summary><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg>引擎设置</summary>
+      <summary aria-label="引擎设置" title="引擎设置"><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg><span>引擎设置</span></summary>
       <section class="preferences" aria-labelledby="prefTitle">
         <h2 id="prefTitle">启动时预加载</h2>
         <p class="hint">预加载后模型常驻显存，切换音色更快。关闭开关不会卸载已加载的模型。</p>
@@ -861,21 +886,21 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
       </div>
     </div>
     <div class="field" id="cosyFields">
-      <label for="f_instruct">情绪指令 <span class="hint">instruct</span></label>
+      <label for="f_instruct">情绪指令</label>
       <input id="f_instruct" placeholder="请用亲切有活力的语气说，语速适中。">
     </div>
     <div id="gptFields" hidden>
       <div class="row" id="params">
         <div class="field">
-          <label for="f_temp">temperature <span class="val" id="v_temp"></span></label>
+          <label for="f_temp">温度 <span class="val" id="v_temp"></span></label>
           <input type="range" id="f_temp" min="0.5" max="1.2" step="0.05">
         </div>
         <div class="field">
-          <label for="f_topp">top_p <span class="val" id="v_topp"></span></label>
+          <label for="f_topp">累计概率 <span class="val" id="v_topp"></span></label>
           <input type="range" id="f_topp" min="0.5" max="1" step="0.05">
         </div>
         <div class="field">
-          <label for="f_rep">repetition_penalty <span class="val" id="v_rep"></span></label>
+          <label for="f_rep">重复惩罚 <span class="val" id="v_rep"></span></label>
           <input type="range" id="f_rep" min="1" max="1.5" step="0.05">
         </div>
       </div>
@@ -923,6 +948,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
 </dialog>
 
 <script>
+localizePage();
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -954,11 +980,11 @@ drawRibbon();
 
 async function request(url, options) {
   const response = await fetch(url, options).catch(() => {
-    throw new Error('无法连接工作台，请检查本地服务');
+    throw new Error(t('无法连接工作台，请检查本地服务'));
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    const failure = new Error(error.detail || '请求失败（' + response.status + '）');
+    const failure = new Error(error.detail ? t(error.detail) : t('请求失败（{0}）', response.status));
     failure.status = response.status;
     throw failure;
   }
@@ -971,18 +997,19 @@ const post = (url, data) => api(url, {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
 });
 function showError(error) {
-  $('msg').textContent = error.message || '请求失败';
+  $('msg').textContent = error.message || t('请求失败');
 }
 
 function showEngine(id, label) {
   const status = $(id + 'Status');
-  if (status.title === label) return;
+  if (status.title === t(label)) return;
   const state = label === '就绪' ? 'ready'
     : /失败|中断|停止|断开/.test(label) ? 'error'
     : /加载中|预热中|待/.test(label) ? 'working' : 'idle';
   status.parentElement.dataset.state = state;
-  status.textContent = label.includes('待配置') ? '缺少参考' : label.includes('待预热') ? '待预热' : label.split(/[，：]/)[0];
-  status.title = $(id + 'Detail').textContent = label;
+  const short = label.includes('待配置') ? '缺少参考' : label.includes('待预热') ? '待预热' : label.split(/[，：]/)[0];
+  status.textContent = t(short);
+  status.title = $(id + 'Detail').textContent = t(label);
 }
 
 let engines = [
@@ -996,12 +1023,12 @@ function updateEngines(st) {
   if (st.engines) {
     engines = st.engines;
     $('otherEngines').innerHTML = engines.slice(2).map(e =>
-      '<p class="hint">' + esc(e.name) + ' · ' + esc(e.status) + '（按需加载）</p>').join('');
+      '<p class="hint">' + esc(e.name) + ' · ' + esc(t(e.status)) + t('（按需加载）') + '</p>').join('');
   }
   const notice = $('installNotice');
   notice.hidden = !st.install;
   notice.dataset.failed = String(!!st.install?.failed);
-  $('installMessage').textContent = st.install?.message || '';
+  $('installMessage').textContent = installationMessage(st.install?.message || '');
   $('retryInstall').hidden = !st.install?.failed;
 }
 $('retryInstall').onclick = async () => {
@@ -1070,7 +1097,7 @@ document.addEventListener('keydown', event => {
 function renderEmotions(emotions) {
   const faces = {亲切: 'smile', 开心: 'happy', 安慰: 'heart', 认真: 'serious', 兴奋: 'excited'};
   $('emotions').innerHTML = emotions.map(e => `
-    <button class="chip" value="${esc(e)}">${icon(faces[e] || 'smile')}${esc(e)}</button>
+    <button class="chip" value="${esc(e)}">${icon(faces[e] || 'smile')}${esc(t(e))}</button>
   `).join('');
   selectEmotion(emotions.includes(emotion) ? emotion : emotions[0]);
 }
@@ -1087,6 +1114,18 @@ $('emotions').onclick = event => {
   if (button) selectEmotion(button.value);
 };
 
+// Translate only known factory values. User names, clips and transcripts are data.
+const factoryNames = {opt1: 'CosyVoice 默认音色', gptv2: 'GPT 默认音色', 'cosy-builtin': 'CosyVoice 自带音色'};
+const defaultStyle = '请用亲切有活力的语气说，语速适中。';
+function voiceName({id, name}) {
+  return name === factoryNames[id] ? t(name) : name;
+}
+function styleText(voice) {
+  return voice.instruct === defaultStyle ? t(defaultStyle) : voice.instruct || '';
+}
+function referenceName(ref) {
+  return ['default-cosy', 'builtin-cosy', 'default-gpt'].includes(ref.path) ? t(ref.name) : ref.name;
+}
 function voiceColor(id) {
   const fixed = {opt1: 0, gptv2: 1, 'cosy-builtin': 2};
   return fixed[id] ?? Array.from(id).reduce((n, c) => (n + c.charCodeAt(0)) % 6, 0);
@@ -1113,29 +1152,29 @@ async function loadVoices() {
   const selected = $('voiceSel').value;
   voices = data;
   $('voiceCount').textContent = voices.length;
-  $('voiceSel').replaceChildren(...voices.map(v => new Option(v.name, v.id)));
-  if (!voices.length) $('voiceSel').add(new Option('请先新建音色', ''));
+  $('voiceSel').replaceChildren(...voices.map(v => new Option(voiceName(v), v.id)));
+  if (!voices.length) $('voiceSel').add(new Option(t('请先新建音色'), ''));
   if (voices.some(v => v.id === selected)) $('voiceSel').value = selected;
   $('voices').innerHTML = voices.map(v => `
     <div class="voice">
-      <button class="pick" data-act="select" data-id="${esc(v.id)}" title="选择此音色">
+      <button class="pick" data-act="select" data-id="${esc(v.id)}" title="${t('选择此音色')}">
         <span class="portrait"><span class="orb" data-color="${voiceColor(v.id)}"></span></span>
         <span class="voice-info">
-          <span class="name" title="${esc(v.name)}">${esc(v.name)}</span>
+          <span class="name" title="${esc(voiceName(v))}">${esc(voiceName(v))}</span>
           ${v.note ? `<span class="note" title="${esc(v.note)}">${esc(v.note)}</span>` : ''}
           <span class="meta">${esc(engineName(v.engine))} · ${esc(v.speed)}×</span>
         </span>
       </button>
       <div class="actions">
         <div class="link-actions">
-          <button data-act="copy-api" data-id="${esc(v.id)}" title="一键生成并复制永久 API 地址" aria-label="生成并复制 ${esc(v.name)} 的永久 TTS API 地址">复制 API</button>
-          <button data-act="link" data-id="${esc(v.id)}" title="设置有效期或撤销链接" aria-label="管理 ${esc(v.name)} 的 API 链接和有效期" aria-haspopup="dialog">${icon('chevron')}</button>
+          <button data-act="copy-api" data-id="${esc(v.id)}" title="${t('一键生成并复制永久 API 地址')}" aria-label="${esc(t('生成并复制 {0} 的永久 TTS API 地址', voiceName(v)))}">${t('复制 API')}</button>
+          <button data-act="link" data-id="${esc(v.id)}" title="${t('设置有效期或撤销链接')}" aria-label="${esc(t('管理 {0} 的 API 链接和有效期', voiceName(v)))}" aria-haspopup="dialog">${icon('chevron')}</button>
         </div>
-        <button class="icon-btn" data-act="edit" data-id="${esc(v.id)}" title="编辑" aria-label="编辑 ${esc(v.name)}">${icon('edit')}</button>
-        <button class="icon-btn" data-act="delete" data-id="${esc(v.id)}" title="删除" aria-label="删除 ${esc(v.name)}">${icon('delete')}</button>
+        <button class="icon-btn" data-act="edit" data-id="${esc(v.id)}" title="${t('编辑')}" aria-label="${esc(t('编辑 {0}', voiceName(v)))}">${icon('edit')}</button>
+        <button class="icon-btn" data-act="delete" data-id="${esc(v.id)}" title="${t('删除')}" aria-label="${esc(t('删除 {0}', voiceName(v)))}">${icon('delete')}</button>
       </div>
     </div>
-  `).join('') || '<p class="empty">还没有音色</p>';
+  `).join('') || `<p class="empty">${t('还没有音色')}</p>`;
   selectVoice();
 }
 $('voices').onclick = event => {
@@ -1153,11 +1192,12 @@ $('voices').onclick = event => {
 
 const linkDialog = $('linkDlg');
 let exporting = null;
-const displayTime = value => new Date(value * 1000).toLocaleString('zh-CN', { hour12: false });
+const displayTime = value => new Date(value * 1000).toLocaleString(locale, { hourCycle: 'h23' });
+const expiresLabel = value => value ? t('{0} 到期', displayTime(value)) : t('永久有效');
 function openLinks(id, quickCopy) {
   const voice = voices.find(v => v.id === id);
   const current = exporting = { path: '/api/voices/' + encodeURIComponent(id) + '/links', links: [] };
-  $('linkName').textContent = voice.name + ' · ' + engineName(voice.engine) + ' · ' + voice.speed + '×';
+  $('linkName').textContent = voiceName(voice) + ' · ' + engineName(voice.engine) + ' · ' + voice.speed + '×';
   $('linkTTL').value = $('expiresAt').value = $('linkURL').value = '';
   $('linkNote').textContent = $('linkError').textContent = '';
   $('customExpiry').hidden = $('linkHistory').hidden = $('linkResult').hidden = true;
@@ -1170,11 +1210,11 @@ function openLinks(id, quickCopy) {
 function renderLinks(current) {
   $('linkHistory').hidden = !current.links.length;
   $('linkList').innerHTML = current.links.map(link => {
-    const until = link.expired ? '已过期' : link.expires_at ? displayTime(link.expires_at) + ' 到期' : '永久有效';
+    const until = link.expired ? t('已过期') : expiresLabel(link.expires_at);
     return `<div class="link-row">
       <span><strong>${esc(link.id.slice(0,8))}</strong> · ${esc(until)}
-      <span class="hint">${esc(displayTime(link.created_at))} 创建 · ${esc(engineName(link.engine))} · ${esc(link.speed)}×</span></span>
-      <button class="revoke" data-id="${esc(link.id)}" aria-label="撤销链接 ${esc(link.id.slice(0,8))}">撤销</button>
+      <span class="hint">${esc(t('{0} 创建', displayTime(link.created_at)))} · ${esc(engineName(link.engine))} · ${esc(link.speed)}×</span></span>
+      <button class="revoke" data-id="${esc(link.id)}" aria-label="${esc(t('撤销链接 {0}', link.id.slice(0,8)))}">${t('撤销')}</button>
     </div>`;
   }).join('');
 }
@@ -1203,7 +1243,7 @@ async function copyURL() {
     input.select();
     try { copied = document.execCommand('copy'); } catch {}
   }
-  if (exporting === current) $('linkNote').textContent = copied ? '已复制含密钥的地址' : '地址已生成，请手动复制';
+  if (exporting === current) $('linkNote').textContent = copied ? t('已复制含密钥的地址') : t('地址已生成，请手动复制');
 }
 $('copyLink').onclick = copyURL;
 $('linkURL').onclick = event => event.target.select();
@@ -1217,7 +1257,7 @@ async function exportLink() {
   const ttl = $('linkTTL').value;
   const seconds = ttl === 'custom' ? Math.ceil((Date.parse($('expiresAt').value) - Date.now()) / 1000) : Number(ttl);
   if (ttl && !(seconds > 0)) {
-    $('linkError').textContent = '请选择未来的到期时间';
+    $('linkError').textContent = t('请选择未来的到期时间');
     return;
   }
   $('linkError').textContent = '';
@@ -1226,7 +1266,7 @@ async function exportLink() {
     const result = await post(current.path, { ttl_seconds: seconds || null });
     if (exporting !== current) return;
     current.last = result.id;
-    $('linkExpiry').textContent = result.expires_at ? displayTime(result.expires_at) + ' 到期' : '永久有效';
+    $('linkExpiry').textContent = expiresLabel(result.expires_at);
     $('linkURL').value = new URL(result.url, location.origin).href;
     $('linkResult').hidden = false;
     $('linkNote').textContent = '';
@@ -1245,7 +1285,7 @@ $('linkList').onclick = async event => {
   if (!button) return;
   const current = exporting;
   const id = button.dataset.id;
-  if (!confirm('撤销 ' + id.slice(0,8) + '？使用这个地址的应用将无法继续调用。')) return;
+  if (!confirm(t('撤销 {0}？使用这个地址的应用将无法继续调用。', id.slice(0,8)))) return;
   button.disabled = true;
   try {
     await api(current.path + '/' + encodeURIComponent(id), {method:'DELETE'});
@@ -1294,11 +1334,12 @@ async function loadHistory(resetScroll = true) {
     const row = document.createElement('article');
     row.className = 'hist';
     row.dataset.file = item.file;
+    const name = voiceName({id: item.voice_id, name: item.voice});
     row.innerHTML = `
-      <button class="icon-btn" data-act="delete" title="删除这条记录" aria-label="删除 ${esc(item.time)} ${esc(item.voice)} 的生成记录">${icon('delete')}</button>
+      <button class="icon-btn" data-act="delete" title="${t('删除这条记录')}" aria-label="${esc(t('删除 {0} {1} 的生成记录', item.time, name))}">${icon('delete')}</button>
       <p>${esc(item.text)}</p>
-      <div class="meta">${esc(item.voice)} · ${esc(item.emotion)} · ${esc(item.time)} · 生成 ${esc(item.gen_s)}s</div>
-      <audio aria-label="${esc(item.voice)} ${esc(item.time)}" controls preload="none" src="${outputURL(item.file)}"></audio>`;
+      <div class="meta">${esc(name)} · ${esc(t(item.emotion))} · ${esc(item.time)} · ${esc(t('生成 {0}s', item.gen_s))}</div>
+      <audio aria-label="${esc(name)} ${esc(item.time)}" controls preload="none" src="${outputURL(item.file)}"></audio>`;
     list.insertBefore(row, list.children[i] || null);
   });
   if (resetScroll) {
@@ -1314,16 +1355,16 @@ function confirmHistoryDeletion(row) {
   const playerFile = $('player').dataset.file;
   const hidden = historyTotal - $('entries').childElementCount;
   $('historyError').textContent = '';
-  $('deleteTitle').textContent = file ? '删除这条生成记录？' : `清空全部 ${historyTotal} 条生成记录？`;
-  $('deleteWarning').textContent = (!file && hidden > 0 ? `包含列表中未显示的 ${hidden} 条记录。` : '')
-    + '对应的 WAV 文件将同时删除，此操作无法撤销。';
+  $('deleteTitle').textContent = file ? t('删除这条生成记录？') : t('清空全部 {0} 条生成记录？', historyTotal);
+  $('deleteWarning').textContent = (!file && hidden > 0 ? t('包含列表中未显示的 {0} 条记录。', hidden) : '')
+    + t('对应的 WAV 文件将同时删除，此操作无法撤销。');
   $('deletePreview').hidden = !row;
   if (row) {
     const text = Array.from(row.querySelector('p').textContent);
     $('deleteText').textContent = text.slice(0, 90).join('') + (text.length > 90 ? '…' : '');
     $('deleteMeta').textContent = row.querySelector('.meta').textContent;
   }
-  $('confirmDelete').textContent = file ? '确认删除' : '确认清空';
+  $('confirmDelete').textContent = file ? t('确认删除') : t('确认清空');
   $('confirmDelete').onclick = async () => {
     $('confirmDelete').disabled = $('cancelDelete').disabled = true;
     try {
@@ -1342,7 +1383,7 @@ function confirmHistoryDeletion(row) {
       await loadHistory(false);
       if (!row || !row.isConnected) $('history').focus({preventScroll: true});
     } catch {
-      $('historyError').textContent = '无法刷新生成历史，请重新加载页面。';
+      $('historyError').textContent = t('无法刷新生成历史，请重新加载页面。');
     }
   };
   deleteDialog.showModal();
@@ -1375,24 +1416,24 @@ $('text').oninput = () => {
 };
 async function generate() {
   const text = $('text').value.trim();
-  if (!text) return $('msg').textContent = '先输入文字';
-  if (Array.from(text).length > 1000) return $('msg').textContent = '请输入 1 至 1000 字';
-  if (!$('voiceSel').value) return $('msg').textContent = '请先新建音色';
+  if (!text) return $('msg').textContent = t('先输入文字');
+  if (Array.from(text).length > 1000) return $('msg').textContent = t('请输入 1 至 1000 字');
+  if (!$('voiceSel').value) return $('msg').textContent = t('请先新建音色');
   const button = $('genBtn');
   button.disabled = true;
-  button.querySelector('span').textContent = '正在生成…';
+  button.querySelector('span').textContent = t('正在生成…');
   $('msg').classList.add('progress');
-  $('msg').textContent = '正在生成，首次加载模型可能需要一些时间…';
+  $('msg').textContent = t('正在生成，首次加载模型可能需要一些时间…');
   try {
     const result = await post('/api/generate', { text, voice_id: $('voiceSel').value, emotion });
     const url = outputURL(result.file);
     clearPlayer();
     $('player').dataset.file = result.file;
     $('player').innerHTML = `
-      <audio aria-label="生成结果" controls autoplay src="${url}"></audio>
+      <audio aria-label="${t('生成结果')}" controls autoplay src="${url}"></audio>
       <div class="result">
-        <span class="hint">生成用了 ${esc(result.gen_s)} 秒</span>
-        <a href="${url}" download>${icon('download')} 下载音频</a>
+        <span class="hint">${esc(t('生成用了 {0} 秒', result.gen_s))}</span>
+        <a href="${url}" download>${icon('download')} ${t('下载音频')}</a>
       </div>`;
     $('msg').textContent = '';
     loadHistory().catch(showError);
@@ -1401,7 +1442,7 @@ async function generate() {
     $('msg').textContent = e.message;
   } finally {
     button.disabled = false;
-    button.querySelector('span').textContent = '生成试听';
+    button.querySelector('span').textContent = t('生成试听');
     $('msg').classList.remove('progress');
     refreshStatus();
   }
@@ -1411,8 +1452,8 @@ $('genBtn').onclick = generate;
 const dialog = $('dlg');
 const canRecord = !!(window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const recordHint = canRecord
-  ? '建议录制约 10 秒自然说话的声音。也可以上传音频文件，最大 24 MiB，保留前 120 秒。'
-  : '当前无法直接录音。请用 localhost 或 HTTPS 打开，或上传录好的音频文件。';
+  ? t('建议录制约 10 秒自然说话的声音。也可以上传音频文件，最大 24 MiB，保留前 120 秒。')
+  : t('当前无法直接录音。请用 localhost 或 HTTPS 打开，或上传录好的音频文件。');
 $('recBtn').disabled = !canRecord;
 
 function engineUI() {
@@ -1424,7 +1465,7 @@ function engineUI() {
   $('cosyFields').hidden = gpt;
   $('optionalRef').hidden = !optional;
   const none = $('f_ref').querySelector('option[value=""]');
-  if (none) none.textContent = optional ? '无需参考音频' : '请选择参考音频';
+  if (none) none.textContent = optional ? t('无需参考音频') : t('请选择参考音频');
   if (optional && !editing?.ref) {
     $('f_ref').value = '';
     showRef();
@@ -1441,7 +1482,7 @@ for (const range of dialog.querySelectorAll('input[type=range]')) range.oninput 
 function showRef() {
   const select = $('f_ref');
   $('refPlayer').innerHTML = select.value && !select.selectedOptions[0].disabled
-    ? `<audio aria-label="参考音频试听" controls preload="none" src="/ref-audio?path=${encodeURIComponent(select.value)}"></audio>` : '';
+    ? `<audio aria-label="${t('参考音频试听')}" controls preload="none" src="/ref-audio?path=${encodeURIComponent(select.value)}"></audio>` : '';
 }
 $('f_ref').onchange = showRef;
 async function fillRefs(selected) {
@@ -1450,35 +1491,35 @@ async function fillRefs(selected) {
   if (editing !== current) return;
   const select = $('f_ref');
   const optional = !$('optionalRef').hidden;
-  select.replaceChildren(new Option(optional ? '无需参考音频' : '请选择参考音频', ''), ...refs.map(r => new Option(r.name, r.path)));
+  select.replaceChildren(new Option(optional ? t('无需参考音频') : t('请选择参考音频'), ''), ...refs.map(r => new Option(referenceName(r), r.path)));
   if (selected && !refs.some(r => r.path === selected)) {
     // Keep a configured reference key when the model directory is temporarily unavailable.
-    const missing = new Option('原参考音频不可用，请重新选择', selected);
+    const missing = new Option(t('原参考音频不可用，请重新选择'), selected);
     missing.disabled = true;
     select.add(missing, 0);
   }
   if (selected) select.value = selected;
   else if (refs.length && !optional) select.value = refs[0].path;
-  else if (!refs.length && !optional) select.options[0].textContent = '暂无参考音频，请录制或上传';
+  else if (!refs.length && !optional) select.options[0].textContent = t('暂无参考音频，请录制或上传');
   showRef();
 }
 async function editVoice(id) {
   const current = {
-    name: '', engine: 'cosyvoice', instruct: '请用亲切有活力的语气说，语速适中。',
+    name: '', engine: 'cosyvoice', instruct: defaultStyle,
     speed: 1, temperature: .9, top_p: 1, repetition_penalty: 1.1, ref: '', ref_text: '', note: '',
     ...voices.find(v => v.id === id)
   };
   editing = current;
-  $('dlgTitle').textContent = id ? '编辑音色' : '新建音色';
-  $('f_name').value = editing.name;
+  $('dlgTitle').textContent = id ? t('编辑音色') : t('新建音色');
+  $('f_name').value = voiceName(editing);
   const engineSelect = $('f_engine');
   while (engineSelect.options.length > 2) engineSelect.remove(2);
   for (const e of engines.slice(2)) engineSelect.add(new Option(e.name, e.id));
   if (!engines.some(e => e.id === editing.engine)) {
-    engineSelect.add(new Option(editing.engine + '（未配置）', editing.engine));
+    engineSelect.add(new Option(editing.engine + t('（未配置）'), editing.engine));
   }
   engineSelect.value = editing.engine;
-  $('f_instruct').value = editing.instruct || '';
+  $('f_instruct').value = styleText(editing);
   $('f_speed').value = editing.speed || 1;
   $('f_temp').value = editing.temperature || .9;
   $('f_topp').value = editing.top_p || 1;
@@ -1511,9 +1552,12 @@ async function saveVoice() {
     ref_text: $('f_reftext').value, note: $('f_note').value,
     gpt_weights: $('f_gptw').value.trim(), vits_weights: $('f_vitsw').value.trim()
   };
+  // Saving unchanged fields must preserve the original model prompt and preset name.
+  if (voice.name === voiceName(current)) voice.name = current.name;
+  if (voice.instruct === styleText(current)) voice.instruct = current.instruct || '';
   if (voice.engine !== 'gpt-sovits') voice.gpt_weights = voice.vits_weights = '';
   if (!voice.name) {
-    $('formError').textContent = '给音色起个名字';
+    $('formError').textContent = t('给音色起个名字');
     $('f_name').focus();
     return;
   }
@@ -1532,7 +1576,7 @@ async function saveVoice() {
 }
 $('saveVoice').onclick = saveVoice;
 async function delVoice(id) {
-  if (!confirm('删除这个音色并撤销它的全部 API 链接？')) return;
+  if (!confirm(t('删除这个音色并撤销它的全部 API 链接？'))) return;
   await api('/api/voices/' + encodeURIComponent(id), { method: 'DELETE' });
   await loadVoices();
 }
@@ -1540,7 +1584,7 @@ async function delVoice(id) {
 // Do not let a late upload or a microphone permission prompt update another edit.
 async function sendAudio(blob, name) {
   const current = editing;
-  $('recHint').textContent = '正在保存参考音频…';
+  $('recHint').textContent = t('正在保存参考音频…');
   $('uploadBtn').disabled = $('recBtn').disabled = $('saveVoice').disabled = true;
   try {
     const result = await api('/api/upload-ref', {
@@ -1549,7 +1593,7 @@ async function sendAudio(blob, name) {
     if (editing !== current) return;
     await fillRefs(result.path);
     if (editing !== current) return;
-    $('recHint').textContent = '参考音频已保存：' + result.name + '，点保存音色即可。';
+    $('recHint').textContent = t('参考音频已保存：{0}，点保存音色即可。', result.name);
   } catch (e) {
     if (editing === current) $('recHint').textContent = e.message;
   } finally {
@@ -1569,7 +1613,7 @@ $('fileIn').onchange = async event => {
 
 function showRecording(active) {
   $('recBtn').classList.toggle('rec-on', active);
-  $('recBtn').querySelector('span').textContent = active ? '停止录音' : '录制参考音频';
+  $('recBtn').querySelector('span').textContent = active ? t('停止录音') : t('录制参考音频');
   $('uploadBtn').disabled = $('saveVoice').disabled = active;
 }
 async function toggleRec() {
@@ -1581,7 +1625,7 @@ async function toggleRec() {
   const current = editing;
   try {
     $('recBtn').disabled = true;
-    $('recHint').textContent = '正在打开麦克风，请在浏览器中允许录音。';
+    $('recHint').textContent = t('正在打开麦克风，请在浏览器中允许录音。');
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     if (editing !== current) {
       stream.getTracks().forEach(track => track.stop());
@@ -1596,15 +1640,15 @@ async function toggleRec() {
       if (recorder !== session) return;
       recorder = null;
       showRecording(false);
-      const name = '录音-' + new Date().toTimeString().slice(0, 5).replace(':', '');
+      const name = t('录音-') + new Date().toTimeString().slice(0, 5).replace(':', '');
       sendAudio(new Blob(chunks, {type: session.mimeType}), name);
     };
     session.start();
     showRecording(true);
-    $('recHint').textContent = '正在录音，读一两句自然的话，10 秒左右最好。';
+    $('recHint').textContent = t('正在录音，读一两句自然的话，10 秒左右最好。');
   } catch (e) {
     stream?.getTracks().forEach(track => track.stop());
-    if (editing === current) $('recHint').textContent = '麦克风打不开（' + e.name + '）。请检查麦克风权限，或上传录好的音频文件。';
+    if (editing === current) $('recHint').textContent = t('麦克风打不开（{0}）。请检查麦克风权限，或上传录好的音频文件。', e.name);
   } finally {
     if (editing === current) $('recBtn').disabled = false;
   }

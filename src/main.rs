@@ -389,6 +389,7 @@ async fn synthesize(
         let item = Item {
             file: fname,
             text: txt,
+            voice_id: v.id,
             voice: v.name,
             emotion,
             time: Local::now().format("%m-%d %H:%M").to_string(),
@@ -608,6 +609,18 @@ async fn serve(
         .route(
             "/",
             get(|| async { Html(include_str!("../static/index.html")) }),
+        )
+        .route(
+            "/i18n.js",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/javascript; charset=utf-8"),
+                        ("cache-control", "no-cache"),
+                    ],
+                    include_str!("../static/i18n.js"),
+                )
+            }),
         )
         .route("/api/status", get(status))
         .route("/api/settings", post(settings))

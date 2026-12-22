@@ -90,6 +90,17 @@ class Download(unittest.TestCase):
             contents = (self.root / name).read_text(encoding="utf-8")
             self.assertIn("](env.example)", contents)
             self.assertIn("](system_voice.py)", contents)
+            self.assertIn("https://github.com/sitekeeply/live-helper/releases/latest", contents)
+            self.assertIn("https://github.com/sitekeeply/live-helper/blob/main/.github/", contents)
+            for package in assets("0.0.1"):
+                self.assertIn(package, contents)
+            if name == "README.md":
+                self.assertNotRegex(contents, r"[\u3400-\u9fff]")
+                self.assertIn("[Chinese edition](README.zh-CN.md)", contents)
+            else:
+                self.assertIn("[英文版](README.md)", contents)
+                for heading in re.findall(r"^#+ (.+)$", contents, re.MULTILINE):
+                    self.assertRegex(heading, r"[\u3400-\u9fff]")
             for link in re.findall(r"\]\(([^)]+)\)", contents):
                 if not link.startswith(("http://", "https://")):
                     self.assertTrue((self.root / link).is_file(), link)
@@ -108,5 +119,6 @@ class Download(unittest.TestCase):
         self.assertEqual(service.get("Start"), "auto")
         self.assertEqual(service.get("Arguments"), "--service")
         self.assertEqual(service.get("Account"), r"NT AUTHORITY\LocalService")
+        self.assertEqual(document.find(f".//{{{NS}}}MajorUpgrade").get("AllowSameVersionUpgrades"), "yes")
         self.assertIsNone(document.find(f".//{{{NS}}}Shortcut"))
         self.assertEqual(len(set(assets("1.2.3"))), 5)

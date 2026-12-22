@@ -1,15 +1,15 @@
 $ErrorActionPreference = 'Stop'
-$packages = @(Get-ChildItem -LiteralPath dist -File -Filter "tts-workbench-*-windows-x64.msi")
+$packages = @(Get-ChildItem -LiteralPath dist -File -Filter "live-helper-*-windows-x64.msi")
 if ($packages.Count -ne 1) { throw "Expected one MSI" }
 $package = $packages[0].FullName
 $exe = Join-Path $env:ProgramFiles 'TTS Workbench\tts-workbench.exe'
 $state = Join-Path $env:ProgramData 'TTSWorkbench'
 if ((Test-Path $exe) -or (Test-Path $state)) { throw 'Expected a clean test runner' }
 
-function Invoke-WorkbenchMsi([string]$Verb) {
-    $log = Join-Path $env:RUNNER_TEMP ("workbench-" + $Verb.Substring(1) + ".log")
+function Invoke-WorkbenchMsi([string]$Verb, [string]$Installer) {
+    $log = Join-Path $env:RUNNER_TEMP ((Split-Path $Installer -Leaf) + $Verb.Substring(1) + ".log")
     $process = Start-Process msiexec.exe -ArgumentList @(
-        $Verb, ('"' + $package + '"'), '/qn', '/norestart', '/L*v', ('"' + $log + '"')
+        $Verb, ('"' + $Installer + '"'), '/qn', '/norestart', '/L*v', ('"' + $log + '"')
     ) -PassThru -WindowStyle Hidden
     if (!$process.WaitForExit(90000)) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
@@ -22,15 +22,27 @@ function Invoke-WorkbenchMsi([string]$Verb) {
     }
 }
 
-Invoke-WorkbenchMsi '/i'
+# Generate two product IDs with the same version and upgrade code, as on a re-release.
+$previous = Join-Path $env:RUNNER_TEMP 'previous.msi'
+Move-Item -LiteralPath $package -Destination $previous
+python packaging/build_native.py --target windows-x64 --version $env:TTS_WB_RELEASE_VERSION
+if ($LASTEXITCODE -ne 0) { throw 'MSI rebuild failed' }
+$installed = $previous
+Invoke-WorkbenchMsi '/i' $installed
 try {
+    python packaging/check_console.py
+    if ($LASTEXITCODE -ne 0) { throw 'Fresh installation failed' }
+    $sentinel = Join-Path $state 'data\preserve.txt'
+    Set-Content -LiteralPath $sentinel -Value 'test'
+    Invoke-WorkbenchMsi '/i' $package
+    $installed = $package
+    if ((Get-Content -LiteralPath $sentinel) -ne 'test') { throw 'Upgrade removed user data' }
     if (!(Test-Path $exe)) { throw 'Missing server' }
     $svc = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"
     if ($svc.State -ne 'Running' -or $svc.StartMode -ne 'Auto') { throw 'Service did not start automatically' }
     if ($svc.StartName -ne 'NT AUTHORITY\LocalService') { throw 'Unexpected service account' }
     python packaging/check_console.py
     if ($LASTEXITCODE -ne 0) { throw 'Installed console is unavailable' }
-    Set-Content -LiteralPath (Join-Path $state 'data\preserve.txt') -Value 'test'
     Restart-Service TTSWorkbench
     $restarted = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"
     if ($restarted.State -ne 'Running' -or $restarted.ProcessId -eq $svc.ProcessId) {
@@ -46,7 +58,7 @@ try {
     }
     throw
 } finally {
-    Invoke-WorkbenchMsi '/x'
+    Invoke-WorkbenchMsi '/x' $installed
 }
 if (Get-Service TTSWorkbench -ErrorAction SilentlyContinue) { throw 'Service remains after uninstall' }
 if (Test-Path $exe) { throw 'Server remains after uninstall' }

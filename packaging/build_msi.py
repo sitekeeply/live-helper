@@ -27,7 +27,13 @@ def make_source(stage, version, output):
         UpgradeCode="12620A92-B350-46EE-BEE3-ECD99875183A",
     )
     node(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perMachine")
-    node(product, "MajorUpgrade", DowngradeErrorMessage="A newer TTS Workbench is already installed.")
+    # Rebuilt installers can share the three-part version and have different product IDs.
+    node(
+        product,
+        "MajorUpgrade",
+        AllowSameVersionUpgrades="yes",
+        DowngradeErrorMessage="A newer TTS Workbench is already installed.",
+    )
     node(product, "MediaTemplate", EmbedCab="yes")
     target = node(product, "Directory", Id="TARGETDIR", Name="SourceDir")
     pf = node(target, "Directory", Id="ProgramFiles64Folder")

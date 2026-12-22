@@ -17,8 +17,8 @@ TARGETS = ("linux-x64", "macos-x64", "macos-arm64", "windows-x64")
 
 
 def assets(version):
-    archives = [f"tts-workbench-{version}-{target}.tar.gz" for target in TARGETS if target != "windows-x64"]
-    return archives + [f"tts-workbench_{version}_amd64.deb", f"tts-workbench-{version}-windows-x64.msi"]
+    archives = [f"live-helper-{version}-{target}.tar.gz" for target in TARGETS if target != "windows-x64"]
+    return archives + [f"live-helper_{version}_amd64.deb", f"live-helper-{version}-windows-x64.msi"]
 
 
 def stage_docs(stage):
@@ -29,7 +29,7 @@ def stage_docs(stage):
         text = (ROOT / name).read_text(encoding="utf-8")
         text = text.replace("](.env.example)", "](env.example)")
         text = text.replace("](examples/system_voice.py)", "](system_voice.py)")
-        text = text.replace("](.github/", "](https://github.com/sitekeeply/tts-workbench/blob/main/.github/")
+        text = text.replace("](.github/", "](https://github.com/sitekeeply/live-helper/blob/main/.github/")
         (stage / name).write_text(text, encoding="utf-8")
 
 
@@ -84,7 +84,7 @@ def build_deb(stage, version, work, dist):
         script.write_text("#!/bin/sh\nset -eu\n[ -d /run/systemd/system ] || exit 0\n" + commands + "\n")
         script.chmod(0o755)
     subprocess.run(
-        ["dpkg-deb", "--build", "--root-owner-group", package, dist / f"tts-workbench_{version}_amd64.deb"],
+        ["dpkg-deb", "--build", "--root-owner-group", package, dist / f"live-helper_{version}_amd64.deb"],
         check=True,
     )
 
@@ -94,7 +94,7 @@ def build(target, version):
         raise ValueError("Expected a numeric release version")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    name = f"tts-workbench-{version}-{target}"
+    name = f"live-helper-{version}-{target}"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         stage = work / name

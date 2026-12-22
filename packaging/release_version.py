@@ -80,7 +80,7 @@ elif mode == "publish":
         text=True,
     )
     args = ["--repo", repo]
-    marker = f"<!-- tts-workbench-release:{source} -->"
+    marker = f"<!-- live-helper-release:{source} -->"
     if found.returncode == 0:
         release = json.loads(found.stdout)
         if not release["isDraft"]:
@@ -109,7 +109,11 @@ elif mode == "publish":
             "--generate-notes",
             "--notes",
             marker
-            + "\n\nInstall the MSI on Windows, the DEB on Ubuntu, or extract the archive and run Install.command (macOS) or ./install.sh (Linux). Open http://127.0.0.1:7860. Both speech engines are provisioned in the background on first start.",
+            + f"\n\n[Installation guide](https://github.com/{repo}/blob/{ver}/README.md) · "
+            + f"[Chinese guide](https://github.com/{repo}/blob/{ver}/README.zh-CN.md)\n\n"
+            + "Install the MSI on Windows, the DEB on Ubuntu, or extract the archive and run "
+            + "`Install.command` (macOS) or `./install.sh` (Linux). Open http://127.0.0.1:7860. "
+            + "Both speech engines are installed in the background on first start.",
             "--title",
             repo.split("/")[-1] + " " + ver,
         )

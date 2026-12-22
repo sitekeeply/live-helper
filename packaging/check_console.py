@@ -20,4 +20,7 @@ assert [e["id"] for e in status["engines"]] == ["cosyvoice", "gpt-sovits"], stat
 assert status["install"] and not status["install"]["failed"], status
 with urlopen("http://127.0.0.1:7860/", timeout=5) as response:
     assert "音色工作台".encode() in response.read()
+with urlopen("http://127.0.0.1:7860/i18n.js", timeout=5) as response:
+    assert response.headers.get_content_type() == "text/javascript"
+    assert b"Voice Workbench" in response.read()
 print("Installed service is available and default engines are being installed.")

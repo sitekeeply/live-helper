@@ -254,6 +254,9 @@ impl Default for Settings {
 pub struct Item {
     pub file: String,
     pub text: String,
+    // Older history entries have only the user-facing name, not the preset ID.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub voice_id: String,
     pub voice: String,
     pub emotion: String,
     pub time: String,
@@ -426,6 +429,7 @@ mod tests {
             db.history.push(Item {
                 file,
                 text: "你好".into(),
+                voice_id: String::new(),
                 voice: "测试".into(),
                 emotion: "亲切".into(),
                 time: "01-01 00:00".into(),
