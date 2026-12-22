@@ -15,7 +15,7 @@ Download a package from [GitHub Releases](https://github.com/sitekeeply/tts-work
 | Linux x64 with a systemd user session | `*-linux-x64.tar.gz` | Extract and run `./install.sh` as your user. |
 | macOS Apple silicon or Intel | `*-macos-arm64.tar.gz` or `*-macos-x64.tar.gz` | Extract and run `Install.command` as your user. The launch agent starts at login. |
 
-**Open [http://127.0.0.1:7860](http://127.0.0.1:7860) on the installed machine.** The console opens while the service downloads the two engines in the background. Wait for the installation banner to disappear before synthesizing. You can verify packages against the SHA256SUMS file in the release.
+**Open [http://127.0.0.1:7860](http://127.0.0.1:7860) on the installed machine.** The console opens while the service downloads the two engines in the background. Wait for the installation banner to disappear before synthesizing. Loading and warming up the models can take several more minutes on CPU. The first request waits for the engine to be ready. You can verify packages against the SHA256SUMS file in the release.
 
 The installer includes the server and uv. First start needs internet access for Python 3.10, FFmpeg, isolated dependencies, [Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) and [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS). The public models and language resources alone are about 7.5 GB. Allow additional disk space for packages, caches and WAVs. Source archives and weights are pinned and verified. The defaults use a public sample clip and base weights. No private training data, personal recordings or fine-tuned weights ship in a release. Check the upstream terms for your use case.
 
@@ -38,8 +38,8 @@ Put optional settings in `.env` inside the state directory and restart. See [.en
 
 ## Export a callable TTS URL
 
-1. Save the voice, click **API** beside it, and choose an expiry. The default is **永久有效** (no expiry). You can choose a duration or a local date and time.
-2. Click **生成并复制**. Save the full URL securely. It includes `?apikey=…` and is shown only once. The server stores a digest of the key.
+1. Click **复制 API** beside a saved voice to create and copy a new URL with no expiry. To set an expiry first, click the adjacent arrow, choose a duration or a local date and time, then click **生成并复制**. The arrow also opens the revocation list without creating a new key.
+2. Save the full URL securely. It includes `?apikey=…` and is shown only once. The server stores a digest of the key.
 3. Send text to the copied URL. The response is an `audio/wav` body. In a shell where `TTS_URL` holds the copied address, use either command.
 
 ```sh

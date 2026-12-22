@@ -21,6 +21,18 @@ def assets(version):
     return archives + [f"tts-workbench_{version}_amd64.deb", f"tts-workbench-{version}-windows-x64.msi"]
 
 
+def stage_docs(stage):
+    # Keep the MSI and archive layouts flat, with working links from either README.
+    shutil.copyfile(ROOT / ".env.example", stage / "env.example")
+    shutil.copyfile(ROOT / "examples/system_voice.py", stage / "system_voice.py")
+    for name in ("README.md", "README.zh-CN.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        text = text.replace("](.env.example)", "](env.example)")
+        text = text.replace("](examples/system_voice.py)", "](system_voice.py)")
+        text = text.replace("](.github/", "](https://github.com/sitekeeply/tts-workbench/blob/main/.github/")
+        (stage / name).write_text(text, encoding="utf-8")
+
+
 def stage_binaries(stage, version, windows):
     stage.mkdir()
     exe = ".exe" if windows else ""
@@ -34,8 +46,7 @@ def stage_binaries(stage, version, windows):
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         path = next(f for f in dist.files if f.name == license_name)
         shutil.copy2(dist.locate_file(path), stage / ("uv-" + license_name + ".txt"))
-    for doc in ("README.md", "README.zh-CN.md", ".env.example"):
-        shutil.copyfile(ROOT / doc, stage / doc.lstrip("."))
+    stage_docs(stage)
 
 
 def build_deb(stage, version, work, dist):

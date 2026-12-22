@@ -39,7 +39,9 @@ for file in tts-workbench uv uv-LICENSE-APACHE.txt uv-LICENSE-MIT.txt; do
   cp "$file" "$bin/$file.new"
   mv -f "$bin/$file.new" "$bin/$file"
 done
-cp env.example "$state/env.example"
+for file in env.example README.md README.zh-CN.md system_voice.py; do
+  cp "$file" "$state/$file"
+done
 chmod 700 "$bin/tts-workbench" "$bin/uv"
 if [ "$platform" = Darwin ]; then
   plutil -create xml1 "$plist.new"

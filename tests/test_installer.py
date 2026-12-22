@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging/runtime"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
 import install
 from build_msi import NS, make_source
-from build_native import assets
+from build_native import assets, stage_docs
 
 
 class Download(unittest.TestCase):
@@ -82,6 +83,17 @@ class Download(unittest.TestCase):
             for size, sha in model["files"].values():
                 self.assertGreater(size, 0)
                 self.assertRegex(sha, r"^[a-f0-9]{64}$")
+
+    def test_packaged_readmes_have_working_local_links(self):
+        stage_docs(self.root)
+        for name in ("README.md", "README.zh-CN.md"):
+            contents = (self.root / name).read_text(encoding="utf-8")
+            self.assertIn("](env.example)", contents)
+            self.assertIn("](system_voice.py)", contents)
+            for link in re.findall(r"\]\(([^)]+)\)", contents):
+                if not link.startswith(("http://", "https://")):
+                    self.assertTrue((self.root / link).is_file(), link)
+        self.assertFalse((self.root / ".env").exists())
 
     def test_windows_service_and_release_assets(self):
         stage = self.root / "stage"

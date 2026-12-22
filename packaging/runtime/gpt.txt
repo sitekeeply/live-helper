@@ -15,7 +15,9 @@ pypinyin
 g2p_en==2.1.0
 sentencepiece==0.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
 sentencepiece==0.2.3 ; sys_platform != "darwin" or platform_machine != "x86_64"
-transformers==4.50.0
+# 4.50 calls register_pytree_node with an argument added in torch 2.3.
+transformers==4.49.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+transformers==4.50.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
 peft==0.15.2
 chardet
 PyYAML

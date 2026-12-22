@@ -20,6 +20,9 @@ use tokio::{
 };
 const BRIDGE: &str = include_str!("../workers/engine.py");
 const DEADLINE: Duration = Duration::from_secs(300);
+// First import of the native libraries and multi-GB weights can take several
+// minutes on CPU. Keep the shorter limit for adapters and synthesis requests.
+const BUILTIN_LOAD_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Clone)]
 pub struct Status {
     pub label: &'static str,
@@ -116,7 +119,12 @@ impl Pipe {
             input,
             lines: BufReader::new(output).lines(),
         };
-        let info = timeout(DEADLINE, p.read()).await??;
+        let load_timeout = if adapter.command.is_empty() {
+            BUILTIN_LOAD_TIMEOUT
+        } else {
+            DEADLINE
+        };
+        let info = timeout(load_timeout, p.read()).await??;
         if info["loaded"] != true {
             bail!("model load failed")
         }

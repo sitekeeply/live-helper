@@ -303,7 +303,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 #voices { margin: 10px -6px 14px; max-height: 278px; overflow-y: auto; padding: 0 6px }
 .voice { display: flex; align-items: center; padding: 5px 0; gap: 4px }
 .voice + .voice { border-top: 1px solid #f0f0f6 }
-.pick { text-align: left; flex: 1; gap: 13px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
+.pick { text-align: left; min-width: 0; flex: 1; gap: 10px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
 .pick:hover .name { color: var(--purple) }
 .portrait { position: relative; display: flex }
 .pick[aria-pressed=true] .portrait::after {
@@ -355,10 +355,10 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .voice-info { display: block; min-width: 0; overflow-wrap: anywhere }
 .voice-info > span { display: block }
 .voice-info .name, .voice-info .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-.name { font-weight: 600; line-height: 1.4 }
+.name { font-size: 15px; font-weight: 600; line-height: 1.4; text-wrap: balance }
 .meta { font-size: 12px; color: var(--secondary); margin-top: 4px }
 .note { font-size: 13px; color: var(--secondary); margin: 4px 0 }
-.actions { display: flex; margin-right: -6px }
+.actions { display: flex; align-items: center; margin-right: -6px }
 .new-voice {
   width: 100%;
   min-height: 44px;
@@ -409,7 +409,23 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 #confirmDelete { background: var(--danger); box-shadow: none }
 
 /* Voice links */
-.actions .link-action { color: var(--purple); font-size: 12px; font-weight: 650; letter-spacing: .02em }
+@media (min-width: 881px) {
+  .actions .icon-btn { width: 32px }
+  .pick .orb { width: 38px }
+}
+.link-actions { display: flex; align-items: stretch; margin-right: 4px; border-radius: 8px; color: var(--purple); background: var(--tint) }
+.link-actions button { min-height: 32px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 8px 0 0 8px }
+.link-actions button + button { width: 26px; padding: 0; border-left: 1px solid #dfd7ff; border-radius: 0 8px 8px 0 }
+.link-actions button:hover { background: #e9e2ff }
+.link-actions .icon { width: 15px; height: 15px; stroke-width: 2 }
+@media (max-width: 720px) {
+  .link-actions button { min-height: 36px }
+  .link-actions button + button { width: 30px }
+}
+@media (max-width: 364px) {
+  .pick .portrait { display: none }
+  .pick[aria-pressed=true] .name { color: var(--purple) }
+}
 #linkDlg { width: min(500px, 94%) }
 #linkName { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 4px }
 #linkDlg .hint { line-height: 1.65 }
@@ -490,7 +506,6 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   .chips { gap: 8px }
   .chip { gap: 6px }
   aside .panel { padding: 20px }
-  .pick { gap: 10px }
 }
 @media (max-width: 880px) {
   .frame { width: min(94%, 740px) }
@@ -525,7 +540,8 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   aside { display: flex }
   #history { flex: auto; contain: none; max-height: 420px }
   .orb { width: 42px }
-  .pick { gap: 12px; min-height: 62px }
+  .pick { min-height: 62px }
+  .pick .orb { width: 36px }
   .icon-btn { width: 40px; height: 42px }
   .icon-btn .icon { width: 18px; height: 18px }
   #genBtn { margin-top: 22px; font-size: 16px; min-height: 50px }
@@ -589,6 +605,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   </symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="edit" viewBox="0 0 24 24">
     <path d="M14 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7"/>
     <path d="m10 11.5 8.1-8.1a2.1 2.1 0 0 1 3 3L13 14.5l-4 1z"/>
@@ -784,7 +801,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
     <p id="linkName"></p>
     <p id="linkInfo" class="hint">链接固定当前保存的音色参数，之后编辑音色不会影响它。请妥善保存含密钥的地址，关闭后无法再次查看。</p>
     <div class="field">
-      <label for="linkTTL">有效期</label>
+      <label for="linkTTL">新链接有效期</label>
       <div class="link-controls">
         <select id="linkTTL">
           <option value="">永久有效</option>
@@ -803,7 +820,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
     </div>
     <p id="linkError" role="alert"></p>
     <div class="field" id="linkResult" hidden>
-      <label for="linkURL">API 地址</label>
+      <label for="linkURL">API 地址 · <span id="linkExpiry"></span></label>
       <div class="link-controls">
         <input id="linkURL" readonly autocomplete="off" spellcheck="false">
         <button class="btn" id="copyLink">复制</button>
@@ -1110,7 +1127,10 @@ async function loadVoices() {
         </span>
       </button>
       <div class="actions">
-        <button class="icon-btn link-action" data-act="link" data-id="${esc(v.id)}" title="导出 TTS API" aria-label="导出 ${esc(v.name)} 的 TTS API">API</button>
+        <div class="link-actions">
+          <button data-act="copy-api" data-id="${esc(v.id)}" title="一键生成并复制永久 API 地址" aria-label="生成并复制 ${esc(v.name)} 的永久 TTS API 地址">复制 API</button>
+          <button data-act="link" data-id="${esc(v.id)}" title="设置有效期或撤销链接" aria-label="管理 ${esc(v.name)} 的 API 链接和有效期" aria-haspopup="dialog">${icon('chevron')}</button>
+        </div>
         <button class="icon-btn" data-act="edit" data-id="${esc(v.id)}" title="编辑" aria-label="编辑 ${esc(v.name)}">${icon('edit')}</button>
         <button class="icon-btn" data-act="delete" data-id="${esc(v.id)}" title="删除" aria-label="删除 ${esc(v.name)}">${icon('delete')}</button>
       </div>
@@ -1122,7 +1142,7 @@ $('voices').onclick = event => {
   const button = event.target.closest('button[data-act]');
   if (!button) return;
   const {act, id} = button.dataset;
-  if (act === 'link') openLinks(id);
+  if (act === 'link' || act === 'copy-api') openLinks(id, act === 'copy-api');
   if (act === 'edit') editVoice(id).catch(showError);
   if (act === 'delete') delVoice(id).catch(showError);
   if (act === 'select') {
@@ -1134,7 +1154,7 @@ $('voices').onclick = event => {
 const linkDialog = $('linkDlg');
 let exporting = null;
 const displayTime = value => new Date(value * 1000).toLocaleString('zh-CN', { hour12: false });
-function openLinks(id) {
+function openLinks(id, quickCopy) {
   const voice = voices.find(v => v.id === id);
   const current = exporting = { path: '/api/voices/' + encodeURIComponent(id) + '/links', links: [] };
   $('linkName').textContent = voice.name + ' · ' + engineName(voice.engine) + ' · ' + voice.speed + '×';
@@ -1144,7 +1164,8 @@ function openLinks(id) {
   $('exportLink').disabled = false;
   linkDialog.showModal();
   linkDialog.querySelector('.dialog-body').scrollTop = 0;
-  refreshLinks(current);
+  if (quickCopy) exportLink();
+  else refreshLinks(current);
 }
 function renderLinks(current) {
   $('linkHistory').hidden = !current.links.length;
@@ -1190,7 +1211,8 @@ $('linkTTL').onchange = () => {
   $('customExpiry').hidden = $('linkTTL').value !== 'custom';
   $('linkError').textContent = '';
 };
-$('exportLink').onclick = async () => {
+$('exportLink').onclick = exportLink;
+async function exportLink() {
   const current = exporting;
   const ttl = $('linkTTL').value;
   const seconds = ttl === 'custom' ? Math.ceil((Date.parse($('expiresAt').value) - Date.now()) / 1000) : Number(ttl);
@@ -1204,17 +1226,20 @@ $('exportLink').onclick = async () => {
     const result = await post(current.path, { ttl_seconds: seconds || null });
     if (exporting !== current) return;
     current.last = result.id;
+    $('linkExpiry').textContent = result.expires_at ? displayTime(result.expires_at) + ' 到期' : '永久有效';
     $('linkURL').value = new URL(result.url, location.origin).href;
     $('linkResult').hidden = false;
     $('linkNote').textContent = '';
     copyURL();
-    refreshLinks(current);
   } catch (e) {
     if (exporting === current) $('linkError').textContent = e.message;
   } finally {
-    if (exporting === current) $('exportLink').disabled = false;
+    if (exporting === current) {
+      $('exportLink').disabled = false;
+      refreshLinks(current);
+    }
   }
-};
+}
 $('linkList').onclick = async event => {
   const button = event.target.closest('button[data-id]');
   if (!button) return;
