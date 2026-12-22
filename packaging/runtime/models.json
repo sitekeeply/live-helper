@@ -45,6 +45,7 @@
   {
     "repository": "FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
     "revision": "29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
+    "modelscope_revision": "2c1f17328e4c6885cfe24bf0581e305c4377195f",
     "directory": "CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B",
     "files": {
       "CosyVoice-BlankEN/config.json": [

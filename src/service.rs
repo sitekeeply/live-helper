@@ -15,6 +15,17 @@ use windows_service::{
 const NAME: &str = "TTSWorkbench";
 define_windows_service!(service_main, start);
 
+/// The OS closes this non-inheritable handle even on forced termination.
+/// Keep it alive for the entire process, including the SCM status callback.
+pub fn contain_children() -> Result<()> {
+    let mut limits = win32job::ExtendedLimitInfo::new();
+    limits.limit_kill_on_job_close();
+    let job = win32job::Job::create_with_limit_info(&limits)?;
+    job.assign_current_process()?;
+    let _process_lifetime = job.into_handle();
+    Ok(())
+}
+
 pub fn dispatch() -> Result<()> {
     service_dispatcher::start(NAME, service_main)?;
     Ok(())

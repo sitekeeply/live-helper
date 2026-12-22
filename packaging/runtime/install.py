@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import platform
+from http.client import HTTPException
 import shutil
 import subprocess
 import sys
@@ -43,7 +43,7 @@ def digest(path):
     return sha.hexdigest()
 
 
-def fetch(url, destination, sha, size=None):
+def fetch(url, destination, sha, size=None, fallback=None):
     """Verify existing files and resume interrupted transfers before atomic promotion."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_file() and digest(destination) == sha:
@@ -59,7 +59,8 @@ def fetch(url, destination, sha, size=None):
                 partial.unlink()
                 offset = 0
             headers = {"Range": f"bytes={offset}-"} if offset else {}
-            with urlopen(Request(url, headers=headers), timeout=120) as response:
+            source = fallback if fallback and attempt % 2 else url
+            with urlopen(Request(source, headers=headers), timeout=120) as response:
                 if response.status == 206:
                     if not response.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
                         raise OSError("invalid range response")
@@ -79,7 +80,7 @@ def fetch(url, destination, sha, size=None):
                 raise OSError(f"checksum mismatch: {destination.name}")
             partial.replace(destination)
             return destination
-        except (OSError, EOFError) as exc:
+        except (OSError, EOFError, HTTPException) as exc:
             if getattr(exc, "code", None) == 416 and partial.is_file():
                 partial.unlink()
             if attempt == 3:
@@ -175,7 +176,13 @@ def install_models(root):
         prefix = f"{host}/{model['repository']}/resolve/{model['revision']}"
         for name, (size, sha) in model["files"].items():
             report(f"正在安装 {model['repository'].split('/')[-1]} · {name}")
-            fetch(f"{prefix}/{quote(name)}?download=true", root / model["directory"] / name, sha, size)
+            source = f"{prefix}/{quote(name)}?download=true"
+            fallback = None
+            if model.get("modelscope_revision") and not os.environ.get("HF_ENDPOINT"):
+                fallback = source
+                source = (f"https://www.modelscope.cn/models/{model['repository']}/resolve/"
+                          f"{model['modelscope_revision']}/{quote(name)}")
+            fetch(source, root / model["directory"] / name, sha, size, fallback)
 
 
 def install_packages(root, uv):

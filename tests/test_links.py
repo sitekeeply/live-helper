@@ -1,16 +1,16 @@
 """Public WAV links and a third engine, over a real socket and worker process."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from urllib import error, parse, request
 
-from smoke import BIN, put
+from smoke import BIN, put, service_directory
 
 ADAPTER = """
 import json, sys, wave
@@ -28,9 +28,9 @@ for line in sys.stdin:
 
 class VoiceLinks(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(service_directory()))
         self.job = self.root / "received.json"
         script = put(self.root, "adapter demo.py", ADAPTER)
         config = [{"id": "reader", "name": "Reader 语音",

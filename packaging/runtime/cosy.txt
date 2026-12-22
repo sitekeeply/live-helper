@@ -12,6 +12,9 @@ lightning==2.2.4
 matplotlib==3.7.5
 modelscope==1.20.0
 numpy==1.26.4
+# Last compatible prebuilt stack for Intel macOS. Avoid building LLVM on first run.
+numba==0.60.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+llvmlite==0.43.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
 omegaconf==2.3.0
 onnxruntime==1.18.0
 openai-whisper==20231117
@@ -20,7 +23,7 @@ pyarrow==18.1.0
 soundfile==0.12.1
 transformers==4.51.3
 x-transformers==2.11.24
-wetext==0.0.4
+wetext==0.2.1
 huggingface-hub==0.36.2
 setuptools<81
 imageio-ffmpeg==0.6.0

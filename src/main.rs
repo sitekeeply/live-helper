@@ -560,6 +560,8 @@ fn run(
         }
     }
     let addr = SocketAddr::new(host.parse()?, port.parse()?);
+    #[cfg(windows)]
+    service::contain_children()?;
     let setup = managed::Setup::configure(managed)?;
     tokio::runtime::Runtime::new()?.block_on(serve(addr, setup, ready, stop))
 }

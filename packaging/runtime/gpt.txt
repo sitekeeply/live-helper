@@ -3,6 +3,9 @@ torchaudio==2.6.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
 torch==2.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
 torchaudio==2.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
 numpy==1.26.4
+# Last compatible prebuilt stack for Intel macOS. Avoid building LLVM on first run.
+numba==0.60.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+llvmlite==0.43.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
 librosa==0.10.2
 pytorch-lightning>=2.4,<2.7
 ffmpeg-python==0.2.0
