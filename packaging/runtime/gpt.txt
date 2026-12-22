@@ -1,0 +1,38 @@
+torch==2.6.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+torchaudio==2.6.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+torch==2.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
+torchaudio==2.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
+numpy==1.26.4
+# Last compatible prebuilt stack for Intel macOS. Avoid building LLVM on first run.
+numba==0.60.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+llvmlite==0.43.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+librosa==0.10.2
+pytorch-lightning>=2.4,<2.7
+ffmpeg-python==0.2.0
+onnxruntime==1.23.2
+cn2an
+pypinyin
+g2p_en==2.1.0
+sentencepiece==0.2.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
+sentencepiece==0.2.3 ; sys_platform != "darwin" or platform_machine != "x86_64"
+# 4.50 calls register_pytree_node with an argument added in torch 2.3.
+transformers==4.49.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+transformers==4.50.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+peft==0.15.2
+chardet
+PyYAML
+psutil
+jieba
+split-lang==2.1.1
+fast_langdetect==1.2.0
+wordsegment
+rotary_embedding_torch
+opencc-python-reimplemented
+x_transformers==2.31.20 ; sys_platform != "darwin" or platform_machine != "x86_64"
+x_transformers==2.11.24 ; sys_platform == "darwin" and platform_machine == "x86_64"
+torchmetrics==1.5.0
+pydantic==2.10.6
+huggingface-hub==0.36.2
+setuptools<81
+imageio-ffmpeg==0.6.0
+matplotlib==3.7.5

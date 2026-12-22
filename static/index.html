@@ -303,7 +303,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 #voices { margin: 10px -6px 14px; max-height: 278px; overflow-y: auto; padding: 0 6px }
 .voice { display: flex; align-items: center; padding: 5px 0; gap: 4px }
 .voice + .voice { border-top: 1px solid #f0f0f6 }
-.pick { text-align: left; flex: 1; gap: 13px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
+.pick { text-align: left; min-width: 0; flex: 1; gap: 10px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
 .pick:hover .name { color: var(--purple) }
 .portrait { position: relative; display: flex }
 .pick[aria-pressed=true] .portrait::after {
@@ -355,10 +355,10 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .voice-info { display: block; min-width: 0; overflow-wrap: anywhere }
 .voice-info > span { display: block }
 .voice-info .name, .voice-info .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-.name { font-weight: 600; line-height: 1.4 }
+.name { font-size: 15px; font-weight: 600; line-height: 1.4; text-wrap: balance }
 .meta { font-size: 12px; color: var(--secondary); margin-top: 4px }
 .note { font-size: 13px; color: var(--secondary); margin: 4px 0 }
-.actions { display: flex; margin-right: -6px }
+.actions { display: flex; align-items: center; margin-right: -6px }
 .new-voice {
   width: 100%;
   min-height: 44px;
@@ -407,6 +407,46 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
   overflow-wrap: anywhere;
 }
 #confirmDelete { background: var(--danger); box-shadow: none }
+
+/* Voice links */
+@media (min-width: 881px) {
+  .actions .icon-btn { width: 32px }
+  .pick .orb { width: 38px }
+}
+.link-actions { display: flex; align-items: stretch; margin-right: 4px; border-radius: 8px; color: var(--purple); background: var(--tint) }
+.link-actions button { min-height: 32px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 8px 0 0 8px }
+.link-actions button + button { width: 26px; padding: 0; border-left: 1px solid #dfd7ff; border-radius: 0 8px 8px 0 }
+.link-actions button:hover { background: #e9e2ff }
+.link-actions .icon { width: 15px; height: 15px; stroke-width: 2 }
+@media (max-width: 720px) {
+  .link-actions button { min-height: 36px }
+  .link-actions button + button { width: 30px }
+}
+@media (max-width: 364px) {
+  .pick .portrait { display: none }
+  .pick[aria-pressed=true] .name { color: var(--purple) }
+}
+#linkDlg { width: min(500px, 94%) }
+#linkName { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 4px }
+#linkDlg .hint { line-height: 1.65 }
+#linkDlg .field { min-width: 0 }
+.link-controls, .link-row { display: flex; gap: 10px; align-items: center }
+.link-controls select, .link-controls input { flex: 1; min-width: 0 }
+.link-controls button { flex: none; padding: 0 15px; font-size: 14px }
+#linkResult { padding: 14px; border-radius: 12px; background: var(--tint) }
+#linkResult p { margin-top: 6px }
+#linkResult code { font-size: 12px; overflow-wrap: anywhere }
+#linkURL { font-family: ui-monospace, monospace; font-size: 13px }
+#linkNote { color: var(--purple); font-size: 13px; margin-top: 8px }
+#linkError, .revoke, #installNotice[data-failed=true] { color: var(--danger) }
+#linkError:not(:empty) { margin-top: 10px; font-size: 14px }
+#linkList { max-height: 216px; overflow-y: auto }
+.link-row { border-top: 1px solid var(--line); padding: 9px 0; font-size: 14px; justify-content: space-between }
+.link-row .hint { display: block; overflow-wrap: anywhere }
+.revoke { font-size: 13px; flex: none; min-height: 36px; padding: 0 6px }
+#installNotice { margin-top: 18px; background: var(--tint); padding: 12px 16px; border-radius: 12px; font-size: 14px; color: var(--purple) }
+#retryInstall { margin-left: 8px; font-weight: 600; min-height: 32px; color: var(--purple); text-decoration: underline }
+#otherEngines { overflow-wrap: anywhere; max-height: 140px; overflow-y: auto }
 
 /* Voice editor */
 dialog {
@@ -466,7 +506,6 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   .chips { gap: 8px }
   .chip { gap: 6px }
   aside .panel { padding: 20px }
-  .pick { gap: 10px }
 }
 @media (max-width: 880px) {
   .frame { width: min(94%, 740px) }
@@ -501,7 +540,8 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   aside { display: flex }
   #history { flex: auto; contain: none; max-height: 420px }
   .orb { width: 42px }
-  .pick { gap: 12px; min-height: 62px }
+  .pick { min-height: 62px }
+  .pick .orb { width: 36px }
   .icon-btn { width: 40px; height: 42px }
   .icon-btn .icon { width: 18px; height: 18px }
   #genBtn { margin-top: 22px; font-size: 16px; min-height: 50px }
@@ -565,6 +605,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   </symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="edit" viewBox="0 0 24 24">
     <path d="M14 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7"/>
     <path d="m10 11.5 8.1-8.1a2.1 2.1 0 0 1 3 3L13 14.5l-4 1z"/>
@@ -621,12 +662,17 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
           <span>GPT-SoVITS<span id="gptDetail" class="hint"></span></span>
           <input class="switch" type="checkbox" id="preGpt" role="switch" aria-label="预加载 GPT-SoVITS" disabled>
         </label>
+        <div id="otherEngines"></div>
         <p id="settingError" role="alert"></p>
       </section>
     </details>
   </div>
 </header>
 
+<div class="frame" id="installNotice" hidden>
+  <span id="installMessage" role="status"></span>
+  <button id="retryInstall" hidden>重试安装</button>
+</div>
 <main class="frame">
   <section class="studio panel" aria-labelledby="studioTitle">
     <div class="intro">
@@ -744,6 +790,51 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   </div>
 </dialog>
 
+<dialog id="linkDlg" aria-labelledby="linkTitle" aria-describedby="linkName linkInfo">
+  <div class="dialog-head">
+    <h2 id="linkTitle">导出 TTS API</h2>
+    <button class="icon-btn" id="closeLink" aria-label="关闭">
+      <svg class="icon" aria-hidden="true"><use href="#close"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <p id="linkName"></p>
+    <p id="linkInfo" class="hint">链接固定当前保存的音色参数，之后编辑音色不会影响它。请妥善保存含密钥的地址，关闭后无法再次查看。</p>
+    <div class="field">
+      <label for="linkTTL">新链接有效期</label>
+      <div class="link-controls">
+        <select id="linkTTL">
+          <option value="">永久有效</option>
+          <option value="3600">1 小时</option>
+          <option value="86400">1 天</option>
+          <option value="604800">7 天</option>
+          <option value="2592000">30 天</option>
+          <option value="custom">指定时间</option>
+        </select>
+        <button class="primary" id="exportLink">生成并复制</button>
+      </div>
+    </div>
+    <div class="field" id="customExpiry" hidden>
+      <label for="expiresAt">到期时间（本地时间）</label>
+      <input type="datetime-local" id="expiresAt">
+    </div>
+    <p id="linkError" role="alert"></p>
+    <div class="field" id="linkResult" hidden>
+      <label for="linkURL">API 地址 · <span id="linkExpiry"></span></label>
+      <div class="link-controls">
+        <input id="linkURL" readonly autocomplete="off" spellcheck="false">
+        <button class="btn" id="copyLink">复制</button>
+      </div>
+      <p id="linkNote" role="status"></p>
+      <p class="hint">POST 发送 JSON <code>{"text":"你好"}</code>，或在地址后加 <code>&amp;text=你好</code> 发起 GET 请求。返回 WAV 音频，不写入生成历史。</p>
+    </div>
+    <div class="field" id="linkHistory" hidden>
+      <label>已导出的链接</label>
+      <div id="linkList"></div>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="dlg" aria-labelledby="dlgTitle">
   <div class="dialog-head">
     <h2 id="dlgTitle">编辑音色</h2>
@@ -792,7 +883,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
         <label for="f_reftext">参考音频对应的文字 <span class="hint">GPT 需要</span></label>
         <input id="f_reftext" placeholder="参考音频里说的那句话">
       </div>
-      <div class="row">
+      <div class="row" id="weightFields">
         <div class="field">
           <label for="f_gptw">GPT 权重文件名</label>
           <input id="f_gptw" placeholder="voice.ckpt（留空用默认）">
@@ -804,7 +895,7 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
       </div>
     </div>
     <div class="field">
-      <label for="f_ref">参考音频</label>
+      <label for="f_ref">参考音频 <span class="hint" id="optionalRef" hidden>可选</span></label>
       <select id="f_ref"></select>
     </div>
     <div id="refPlayer"></div>
@@ -894,6 +985,36 @@ function showEngine(id, label) {
   status.title = $(id + 'Detail').textContent = label;
 }
 
+let engines = [
+  {id:'cosyvoice', name:'CosyVoice', requires_reference:true},
+  {id:'gpt-sovits', name:'GPT-SoVITS', requires_reference:true}
+];
+function engineName(id) {
+  return engines.find(e => e.id === id)?.name || id;
+}
+function updateEngines(st) {
+  if (st.engines) {
+    engines = st.engines;
+    $('otherEngines').innerHTML = engines.slice(2).map(e =>
+      '<p class="hint">' + esc(e.name) + ' · ' + esc(e.status) + '（按需加载）</p>').join('');
+  }
+  const notice = $('installNotice');
+  notice.hidden = !st.install;
+  notice.dataset.failed = String(!!st.install?.failed);
+  $('installMessage').textContent = st.install?.message || '';
+  $('retryInstall').hidden = !st.install?.failed;
+}
+$('retryInstall').onclick = async () => {
+  $('retryInstall').disabled = true;
+  try {
+    await post('/api/install/retry', {});
+    await refreshStatus();
+  } catch (e) {
+    $('installMessage').textContent = e.message;
+  } finally {
+    $('retryInstall').disabled = false;
+  }
+};
 const preloads = [$('preCosy'), $('preGpt')];
 let savingSettings = false;
 function setPreloads(settings) {
@@ -904,6 +1025,7 @@ function setPreloads(settings) {
 async function refreshStatus() {
   try {
     const st = await api('/api/status');
+    updateEngines(st);
     showEngine('cosy', st.cosy);
     showEngine('gpt', st.gpt);
     $('busy').hidden = !st.busy;
@@ -1001,10 +1123,14 @@ async function loadVoices() {
         <span class="voice-info">
           <span class="name" title="${esc(v.name)}">${esc(v.name)}</span>
           ${v.note ? `<span class="note" title="${esc(v.note)}">${esc(v.note)}</span>` : ''}
-          <span class="meta">${v.engine === 'cosyvoice' ? 'CosyVoice' : 'GPT-SoVITS'}　·　${esc(v.speed)}×</span>
+          <span class="meta">${esc(engineName(v.engine))} · ${esc(v.speed)}×</span>
         </span>
       </button>
       <div class="actions">
+        <div class="link-actions">
+          <button data-act="copy-api" data-id="${esc(v.id)}" title="一键生成并复制永久 API 地址" aria-label="生成并复制 ${esc(v.name)} 的永久 TTS API 地址">复制 API</button>
+          <button data-act="link" data-id="${esc(v.id)}" title="设置有效期或撤销链接" aria-label="管理 ${esc(v.name)} 的 API 链接和有效期" aria-haspopup="dialog">${icon('chevron')}</button>
+        </div>
         <button class="icon-btn" data-act="edit" data-id="${esc(v.id)}" title="编辑" aria-label="编辑 ${esc(v.name)}">${icon('edit')}</button>
         <button class="icon-btn" data-act="delete" data-id="${esc(v.id)}" title="删除" aria-label="删除 ${esc(v.name)}">${icon('delete')}</button>
       </div>
@@ -1016,12 +1142,129 @@ $('voices').onclick = event => {
   const button = event.target.closest('button[data-act]');
   if (!button) return;
   const {act, id} = button.dataset;
+  if (act === 'link' || act === 'copy-api') openLinks(id, act === 'copy-api');
   if (act === 'edit') editVoice(id).catch(showError);
   if (act === 'delete') delVoice(id).catch(showError);
   if (act === 'select') {
     $('voiceSel').value = id;
     selectVoice();
   }
+};
+
+const linkDialog = $('linkDlg');
+let exporting = null;
+const displayTime = value => new Date(value * 1000).toLocaleString('zh-CN', { hour12: false });
+function openLinks(id, quickCopy) {
+  const voice = voices.find(v => v.id === id);
+  const current = exporting = { path: '/api/voices/' + encodeURIComponent(id) + '/links', links: [] };
+  $('linkName').textContent = voice.name + ' · ' + engineName(voice.engine) + ' · ' + voice.speed + '×';
+  $('linkTTL').value = $('expiresAt').value = $('linkURL').value = '';
+  $('linkNote').textContent = $('linkError').textContent = '';
+  $('customExpiry').hidden = $('linkHistory').hidden = $('linkResult').hidden = true;
+  $('exportLink').disabled = false;
+  linkDialog.showModal();
+  linkDialog.querySelector('.dialog-body').scrollTop = 0;
+  if (quickCopy) exportLink();
+  else refreshLinks(current);
+}
+function renderLinks(current) {
+  $('linkHistory').hidden = !current.links.length;
+  $('linkList').innerHTML = current.links.map(link => {
+    const until = link.expired ? '已过期' : link.expires_at ? displayTime(link.expires_at) + ' 到期' : '永久有效';
+    return `<div class="link-row">
+      <span><strong>${esc(link.id.slice(0,8))}</strong> · ${esc(until)}
+      <span class="hint">${esc(displayTime(link.created_at))} 创建 · ${esc(engineName(link.engine))} · ${esc(link.speed)}×</span></span>
+      <button class="revoke" data-id="${esc(link.id)}" aria-label="撤销链接 ${esc(link.id.slice(0,8))}">撤销</button>
+    </div>`;
+  }).join('');
+}
+async function refreshLinks(current) {
+  const requestId = current.requestId = (current.requestId || 0) + 1;
+  try {
+    const links = await api(current.path);
+    if (exporting !== current || current.requestId !== requestId) return;
+    current.links = links;
+    renderLinks(current);
+  } catch (e) {
+    if (exporting === current) $('linkError').textContent = e.message;
+  }
+}
+async function copyURL() {
+  const current = exporting;
+  const input = $('linkURL');
+  if (!input.value) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(input.value);
+    copied = true;
+  } catch {
+    if (exporting !== current || !input.value) return;
+    input.focus();
+    input.select();
+    try { copied = document.execCommand('copy'); } catch {}
+  }
+  if (exporting === current) $('linkNote').textContent = copied ? '已复制含密钥的地址' : '地址已生成，请手动复制';
+}
+$('copyLink').onclick = copyURL;
+$('linkURL').onclick = event => event.target.select();
+$('linkTTL').onchange = () => {
+  $('customExpiry').hidden = $('linkTTL').value !== 'custom';
+  $('linkError').textContent = '';
+};
+$('exportLink').onclick = exportLink;
+async function exportLink() {
+  const current = exporting;
+  const ttl = $('linkTTL').value;
+  const seconds = ttl === 'custom' ? Math.ceil((Date.parse($('expiresAt').value) - Date.now()) / 1000) : Number(ttl);
+  if (ttl && !(seconds > 0)) {
+    $('linkError').textContent = '请选择未来的到期时间';
+    return;
+  }
+  $('linkError').textContent = '';
+  $('exportLink').disabled = true;
+  try {
+    const result = await post(current.path, { ttl_seconds: seconds || null });
+    if (exporting !== current) return;
+    current.last = result.id;
+    $('linkExpiry').textContent = result.expires_at ? displayTime(result.expires_at) + ' 到期' : '永久有效';
+    $('linkURL').value = new URL(result.url, location.origin).href;
+    $('linkResult').hidden = false;
+    $('linkNote').textContent = '';
+    copyURL();
+  } catch (e) {
+    if (exporting === current) $('linkError').textContent = e.message;
+  } finally {
+    if (exporting === current) {
+      $('exportLink').disabled = false;
+      refreshLinks(current);
+    }
+  }
+}
+$('linkList').onclick = async event => {
+  const button = event.target.closest('button[data-id]');
+  if (!button) return;
+  const current = exporting;
+  const id = button.dataset.id;
+  if (!confirm('撤销 ' + id.slice(0,8) + '？使用这个地址的应用将无法继续调用。')) return;
+  button.disabled = true;
+  try {
+    await api(current.path + '/' + encodeURIComponent(id), {method:'DELETE'});
+    if (exporting !== current) return;
+    if (current.last === id) {
+      $('linkURL').value = '';
+      $('linkResult').hidden = true;
+    }
+    await refreshLinks(current);
+  } catch (e) {
+    if (exporting === current) $('linkError').textContent = e.message;
+    button.disabled = false;
+  }
+};
+$('closeLink').onclick = () => linkDialog.close();
+linkDialog.onclose = () => {
+  exporting = null;
+  $('linkURL').value = '';
+  $('linkList').replaceChildren();
 };
 
 const outputURL = file => '/outputs/' + encodeURIComponent(file);
@@ -1173,9 +1416,19 @@ const recordHint = canRecord
 $('recBtn').disabled = !canRecord;
 
 function engineUI() {
-  const gpt = $('f_engine').value === 'gpt-sovits';
-  $('gptFields').hidden = !gpt;
+  const id = $('f_engine').value;
+  const gpt = id === 'gpt-sovits';
+  const optional = engines.find(e => e.id === id)?.requires_reference === false;
+  $('gptFields').hidden = id === 'cosyvoice';
+  $('weightFields').hidden = !gpt;
   $('cosyFields').hidden = gpt;
+  $('optionalRef').hidden = !optional;
+  const none = $('f_ref').querySelector('option[value=""]');
+  if (none) none.textContent = optional ? '无需参考音频' : '请选择参考音频';
+  if (optional && !editing?.ref) {
+    $('f_ref').value = '';
+    showRef();
+  }
 }
 function syncVals() {
   for (const key of ['speed', 'temp', 'topp', 'rep']) {
@@ -1196,7 +1449,8 @@ async function fillRefs(selected) {
   const refs = await api('/api/refs');
   if (editing !== current) return;
   const select = $('f_ref');
-  select.replaceChildren(...refs.map(r => new Option(r.name, r.path)));
+  const optional = !$('optionalRef').hidden;
+  select.replaceChildren(new Option(optional ? '无需参考音频' : '请选择参考音频', ''), ...refs.map(r => new Option(r.name, r.path)));
   if (selected && !refs.some(r => r.path === selected)) {
     // Keep a configured reference key when the model directory is temporarily unavailable.
     const missing = new Option('原参考音频不可用，请重新选择', selected);
@@ -1204,7 +1458,8 @@ async function fillRefs(selected) {
     select.add(missing, 0);
   }
   if (selected) select.value = selected;
-  if (!select.length) select.add(new Option('暂无参考音频，请录制或上传', ''));
+  else if (refs.length && !optional) select.value = refs[0].path;
+  else if (!refs.length && !optional) select.options[0].textContent = '暂无参考音频，请录制或上传';
   showRef();
 }
 async function editVoice(id) {
@@ -1216,7 +1471,13 @@ async function editVoice(id) {
   editing = current;
   $('dlgTitle').textContent = id ? '编辑音色' : '新建音色';
   $('f_name').value = editing.name;
-  $('f_engine').value = editing.engine;
+  const engineSelect = $('f_engine');
+  while (engineSelect.options.length > 2) engineSelect.remove(2);
+  for (const e of engines.slice(2)) engineSelect.add(new Option(e.name, e.id));
+  if (!engines.some(e => e.id === editing.engine)) {
+    engineSelect.add(new Option(editing.engine + '（未配置）', editing.engine));
+  }
+  engineSelect.value = editing.engine;
   $('f_instruct').value = editing.instruct || '';
   $('f_speed').value = editing.speed || 1;
   $('f_temp').value = editing.temperature || .9;
@@ -1250,6 +1511,7 @@ async function saveVoice() {
     ref_text: $('f_reftext').value, note: $('f_note').value,
     gpt_weights: $('f_gptw').value.trim(), vits_weights: $('f_vitsw').value.trim()
   };
+  if (voice.engine !== 'gpt-sovits') voice.gpt_weights = voice.vits_weights = '';
   if (!voice.name) {
     $('formError').textContent = '给音色起个名字';
     $('f_name').focus();
@@ -1270,7 +1532,7 @@ async function saveVoice() {
 }
 $('saveVoice').onclick = saveVoice;
 async function delVoice(id) {
-  if (!confirm('删掉这个音色？')) return;
+  if (!confirm('删除这个音色并撤销它的全部 API 链接？')) return;
   await api('/api/voices/' + encodeURIComponent(id), { method: 'DELETE' });
   await loadVoices();
 }
@@ -1359,8 +1621,7 @@ dialog.onclose = () => {
   }
 };
 
-refreshStatus();
-loadVoices().catch(showError);
+refreshStatus().then(loadVoices).catch(showError);
 loadHistory().catch(showError);
 setInterval(refreshStatus, 5000);
 </script>

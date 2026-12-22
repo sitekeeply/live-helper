@@ -1,0 +1,22 @@
+[Unit]
+Description=TTS Workbench web console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/tts-workbench/tts-workbench --managed
+DynamicUser=yes
+StateDirectory=tts-workbench
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/tts-workbench
+Environment=HOME=/var/lib/tts-workbench
+Environment=TTS_WB_HOME=/var/lib/tts-workbench
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

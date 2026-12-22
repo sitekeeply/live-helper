@@ -47,6 +47,9 @@ def init_gpt():
     os.chdir(root)
     from GPT_SoVITS.TTS_infer_pack.TTS import TTS, TTS_Config
     device = os.environ.get("TTS_WB_DEVICE", "cuda")
+    if device == "auto":
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
     cfg = TTS_Config({"custom": {"device": device, "is_half": device.startswith("cuda"),
         "version": os.environ.get("GPT_SOVITS_VERSION","v2ProPlus"),
         "t2s_weights_path": DEFAULT_T2S, "vits_weights_path": DEFAULT_VITS,
@@ -130,6 +133,10 @@ def run_job(job):
 
 def main():
     kind = sys.argv[1]
+    ffmpeg = Path(os.environ.get("FFMPEG") or "ffmpeg")
+    if ffmpeg.is_absolute():
+        os.environ["PATH"] = str(ffmpeg.parent) + os.pathsep + os.environ.get("PATH", "")
+    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
     try:
         (init_cosy if kind == "cosyvoice" else init_gpt)()
         reply({"loaded": True})

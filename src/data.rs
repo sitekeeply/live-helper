@@ -55,7 +55,7 @@ impl Voice {
         if self.name.trim().is_empty()
             || self.name.chars().count() > 100
             || !identifier(&self.id)
-            || !["cosyvoice", "gpt-sovits"].contains(&self.engine.as_str())
+            || !identifier(&self.engine)
         {
             bail!("invalid voice")
         }
@@ -138,11 +138,8 @@ impl Paths {
             ("default-gpt", "GPT 默认参考", env_path("TTS_WB_GPT_REF")),
         ] {
             if let Some(p) = p {
-                if let Ok(path) = p.canonicalize() {
-                    if path.is_file() {
-                        configured.push((key, name, path))
-                    }
-                }
+                // A managed installation may create the reference after HTTP startup.
+                configured.push((key, name, p.canonicalize().unwrap_or(p)));
             }
         }
         Ok(Self {
@@ -157,7 +154,7 @@ impl Paths {
         self.configured
             .iter()
             .find(|(key, _, _)| *key == id)
-            .map(|r| r.2.clone())
+            .and_then(|r| r.2.canonicalize().ok().filter(|p| p.is_file()))
             .or_else(|| {
                 if wavname(id) {
                     joined(&self.refs, id)
@@ -177,6 +174,7 @@ impl Paths {
         let mut out: Vec<_> = self
             .configured
             .iter()
+            .filter(|(_, _, path)| path.is_file())
             .map(|(id, n, _)| serde_json::json!({"name":n,"path":id}))
             .collect();
         let mut entries: Vec<_> = fs::read_dir(&self.refs)
@@ -265,6 +263,7 @@ pub struct Item {
 }
 pub struct Db {
     pub voices: Vec<Voice>,
+    pub links: Vec<crate::links::Link>,
     pub history: Vec<Item>,
     pub history_version: String,
     pub settings: Settings,
@@ -317,7 +316,9 @@ impl Db {
                     Ok(meta) if meta.is_file() => {}
                     _ => bail!("invalid output file"),
                 }
-                if paths.configured.iter().any(|(_, _, path)| path == &src) {
+                if paths.configured.iter().any(|(_, _, path)| {
+                    path == &src || path.canonicalize().ok().as_ref() == Some(&src)
+                }) {
                     bail!("output in use as a reference");
                 }
                 let dst = staging.path().join(&item.file);
@@ -343,10 +344,16 @@ impl Db {
     }
 
     pub fn load(p: &Paths) -> Result<Self> {
+        // A fresh managed install uses the public CosyVoice sample as its
+        // default. Avoid two identical presets, keeping both reference keys
+        // available to existing voices and installations with custom samples.
+        let same_sample = env_path("COSYVOICE_DIR").is_some_and(|dir| {
+            env_path("TTS_WB_COSY_REF") == Some(dir.join("asset/zero_shot_prompt.wav"))
+        });
         let mut defaults = vec![];
         for (id, n, e, r) in [
             ("opt1", "CosyVoice 默认音色", "cosyvoice", "default-cosy"),
-            ("gptv2", "GPT 微调音色", "gpt-sovits", "default-gpt"),
+            ("gptv2", "GPT 默认音色", "gpt-sovits", "default-gpt"),
             (
                 "cosy-builtin",
                 "CosyVoice 自带音色",
@@ -354,6 +361,9 @@ impl Db {
                 "builtin-cosy",
             ),
         ] {
+            if same_sample && r == "builtin-cosy" {
+                continue;
+            }
             defaults.push(Voice {
                 id: id.into(),
                 name: n.into(),
@@ -387,6 +397,7 @@ impl Db {
         let history: Vec<Item> = read(&p.data.join("history.json"), vec![])?;
         let settings = read(&p.data.join("settings.json"), Settings::default())?;
         Ok(Self {
+            links: read(&p.data.join("links.json"), vec![])?,
             voices,
             history: history.into_iter().filter(|i| wavname(&i.file)).collect(),
             history_version: id(),

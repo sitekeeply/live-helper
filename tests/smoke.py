@@ -3,6 +3,7 @@ Run after cargo build: python tests/smoke.py . Requires numpy and soundfile in t
 """
 import json, math, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request, wave
 from threading import Thread
+from contextlib import contextmanager
 from urllib.parse import quote
 from pathlib import Path
 
@@ -57,8 +58,26 @@ class TTS:
         TTS_WB_GPT_REF=str(ref),TTS_WB_GPT_REF_TEXT="声音示例",TTS_WB_WEIGHTS_DIR=str(w),
         GPT_T2S_WEIGHTS=str(put(w,"base.ckpt")),GPT_VITS_WEIGHTS=str(put(w,"base.pth")))
 
+@contextmanager
+def service_directory():
+    # Windows completes job termination asynchronously. Keep cleanup strict but
+    # allow time for the OS to release the workers' current-directory handles.
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        yield tmp.name
+    finally:
+        for attempt in range(51):
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (5, 32) or attempt == 50:
+                    raise
+                time.sleep(.1)
+
+
 def run_test():
-    with tempfile.TemporaryDirectory() as td:
+    with service_directory() as td:
         root=Path(td);env=os.environ.copy();env.update(stub_engines(root));env["TTS_WB_HOME"]=td
         put(root/"trusted","other.ckpt");put(root/"trusted","other.pth")
         def start():

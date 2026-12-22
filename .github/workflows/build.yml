@@ -1,0 +1,83 @@
+name: Build and verify installers
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, target: linux-x64, arch: x64}
+          - {os: macos-15-intel, target: macos-x64, arch: x64}
+          - {os: macos-15, target: macos-arm64, arch: arm64}
+          - {os: windows-2025, target: windows-x64, arch: x64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TTS_WB_RELEASE_VERSION: ${{ inputs.version }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+      - run: python -m pip install uv==0.14.0 numpy soundfile imageio-ffmpeg
+      - name: Build and test the embedded web server
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          python - <<'PY'
+          import imageio_ffmpeg, os
+          from pathlib import Path
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              print("FFMPEG=" + imageio_ffmpeg.get_ffmpeg_exe(), file=env)
+              binary = "tts-workbench.exe" if os.name == "nt" else "tts-workbench"
+              print("TTS_WB_TEST_BIN=" + str(Path("target/release", binary).resolve()), file=env)
+          PY
+      - run: python -m unittest discover -s tests -v
+      - run: python tests/smoke.py
+      - name: Install both Python runtimes and import their inference modules
+        run: uv run --no-config --no-project --managed-python --python 3.10 -- python packaging/probe.py
+      - name: Package the verified server
+        run: python packaging/build_native.py --target ${{ matrix.target }} --version ${{ inputs.version }}
+      - name: Verify installed DEB and systemd service
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends "$PWD"/dist/*.deb
+          test -z "$(find /usr/lib/tts-workbench -type f -perm /022 -print)"
+          systemctl is-enabled tts-workbench
+          systemctl is-active tts-workbench
+          python packaging/check_console.py
+          sudo apt-get remove -y tts-workbench
+          ! systemctl is-active --quiet tts-workbench
+      - name: Verify the installed macOS launch agent
+        if: runner.os == 'macOS'
+        run: |
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/tts-workbench-*/Install.command
+          python packaging/check_console.py
+          launchctl bootout "gui/$(id -u)/io.sitekeeply.tts-workbench"
+      - name: Install the MSI, test the automatic Windows service and uninstall
+        if: runner.os == 'Windows'
+        run: pwsh -NoProfile -File packaging/test-msi.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tts-workbench-${{ matrix.target }}
+          path: dist/tts-workbench*
+          if-no-files-found: error
+          compression-level: 0

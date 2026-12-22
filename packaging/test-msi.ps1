@@ -1,0 +1,53 @@
+$ErrorActionPreference = 'Stop'
+$packages = @(Get-ChildItem -LiteralPath dist -File -Filter "tts-workbench-*-windows-x64.msi")
+if ($packages.Count -ne 1) { throw "Expected one MSI" }
+$package = $packages[0].FullName
+$exe = Join-Path $env:ProgramFiles 'TTS Workbench\tts-workbench.exe'
+$state = Join-Path $env:ProgramData 'TTSWorkbench'
+if ((Test-Path $exe) -or (Test-Path $state)) { throw 'Expected a clean test runner' }
+
+function Invoke-WorkbenchMsi([string]$Verb) {
+    $log = Join-Path $env:RUNNER_TEMP ("workbench-" + $Verb.Substring(1) + ".log")
+    $process = Start-Process msiexec.exe -ArgumentList @(
+        $Verb, ('"' + $package + '"'), '/qn', '/norestart', '/L*v', ('"' + $log + '"')
+    ) -PassThru -WindowStyle Hidden
+    if (!$process.WaitForExit(90000)) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        if (Test-Path $log) { Get-Content -LiteralPath $log -Tail 40 }
+        throw "MSI $Verb timed out"
+    }
+    if ($process.ExitCode -notin 0,3010) {
+        Select-String -LiteralPath $log -Pattern 'Return value 3|Error \d+' -Context 10,1
+        throw "MSI $Verb failed with exit code $($process.ExitCode)"
+    }
+}
+
+Invoke-WorkbenchMsi '/i'
+try {
+    if (!(Test-Path $exe)) { throw 'Missing server' }
+    $svc = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"
+    if ($svc.State -ne 'Running' -or $svc.StartMode -ne 'Auto') { throw 'Service did not start automatically' }
+    if ($svc.StartName -ne 'NT AUTHORITY\LocalService') { throw 'Unexpected service account' }
+    python packaging/check_console.py
+    if ($LASTEXITCODE -ne 0) { throw 'Installed console is unavailable' }
+    Set-Content -LiteralPath (Join-Path $state 'data\preserve.txt') -Value 'test'
+    Restart-Service TTSWorkbench
+    $restarted = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"
+    if ($restarted.State -ne 'Running' -or $restarted.ProcessId -eq $svc.ProcessId) {
+        throw 'The service did not restart'
+    }
+    python packaging/check_console.py
+    if ($LASTEXITCODE -ne 0) { throw 'Console did not recover after a restart' }
+} catch {
+    Get-Service TTSWorkbench -ErrorAction SilentlyContinue | Format-List Status,Name,StartType
+    foreach ($name in @('service-error.log', 'runtime\install.log')) {
+        $file = Join-Path $state $name
+        if (Test-Path $file) { Get-Content -LiteralPath $file -Tail 20 }
+    }
+    throw
+} finally {
+    Invoke-WorkbenchMsi '/x'
+}
+if (Get-Service TTSWorkbench -ErrorAction SilentlyContinue) { throw 'Service remains after uninstall' }
+if (Test-Path $exe) { throw 'Server remains after uninstall' }
+if (!(Test-Path (Join-Path $state 'data\preserve.txt'))) { throw 'Uninstall removed user data' }
