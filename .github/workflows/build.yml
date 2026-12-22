@@ -59,6 +59,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends "$PWD"/dist/*.deb
+          test -z "$(find /usr/lib/tts-workbench -type f -perm /022 -print)"
           systemctl is-enabled tts-workbench
           systemctl is-active tts-workbench
           python packaging/check_console.py

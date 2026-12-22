@@ -41,12 +41,23 @@ def stage_binaries(stage, version, windows):
     if subprocess.check_output([binary, "--version"], text=True).strip() != f"tts-workbench {version}":
         raise ValueError("Build with TTS_WB_RELEASE_VERSION set to the requested version")
     for program in (binary, uv):
-        shutil.copy2(program, stage)
+        shutil.copyfile(program, stage / program.name)
     dist = importlib.metadata.distribution("uv")
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         path = next(f for f in dist.files if f.name == license_name)
-        shutil.copy2(dist.locate_file(path), stage / ("uv-" + license_name + ".txt"))
+        shutil.copyfile(dist.locate_file(path), stage / ("uv-" + license_name + ".txt"))
     stage_docs(stage)
+    if not windows:
+        # Metadata inherited from wheels can include world-writable license files.
+        # Only the server and uv need to be executable in the system package.
+        for path in stage.iterdir():
+            path.chmod(0o755 if path.name in {"tts-workbench", "uv"} else 0o644)
+
+
+def archive_owner(member):
+    member.uid = member.gid = 0
+    member.uname = member.gname = "root"
+    return member
 
 
 def build_deb(stage, version, work, dist):
@@ -97,7 +108,7 @@ def build(target, version):
         shutil.copyfile(ROOT / "packaging/install.sh", installer)
         installer.chmod(0o755)
         with tarfile.open(dist / (name + ".tar.gz"), "w:gz") as archive:
-            archive.add(stage, arcname=name)
+            archive.add(stage, arcname=name, filter=archive_owner)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,9 @@
 | Linux x64 用户安装 | `*-linux-x64.tar.gz` | 解压，在 systemd 用户会话里以普通用户运行 `./install.sh`。 |
 | macOS 苹果芯片或 Intel | `*-macos-arm64.tar.gz` 或 `*-macos-x64.tar.gz` | 解压，运行 `Install.command`，后台服务随用户登录启动。 |
 
-**在安装机器的浏览器里打开 [http://127.0.0.1:7860](http://127.0.0.1:7860)。** 首次启动会在后台安装两个引擎，控制台会显示安装进度。安装提示消失后即可发起合成。使用 CPU 时，首次加载和预热可能还需几分钟，第一次请求会等待引擎就绪。发布页的 SHA256SUMS 可用于校验安装包。
+**在安装机器的浏览器里打开 [http://127.0.0.1:7860](http://127.0.0.1:7860)。** 首次启动会在后台安装两个引擎，控制台会显示安装进度。安装提示消失后即可发起合成。使用 CPU 时，首次加载和预热可能还需几分钟，第一次请求会等待引擎就绪。
+
+安装前可用发布页的 SHA256SUMS 校验安装包。当前工作流没有使用 Windows 发行者证书签名，也没有对 macOS 压缩包进行 Apple 公证。
 
 安装包包含服务程序和 uv。首次运行需联网下载 Python 3.10、FFmpeg、独立的依赖环境、[Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) 和 [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS)。公开模型及语言资源约 7.5 GB，另需为依赖、缓存和生成音频留出空间。安装器会校验固定版本源码包和模型文件。默认使用公开样音和基础权重，发布包不含个人录音、训练数据或微调权重。请遵守上游项目和模型的使用条款。
 
@@ -56,6 +58,8 @@ curl --fail --silent --show-error --get "$TTS_URL" \
 $body = [Text.Encoding]::UTF8.GetBytes('{"text":"你好，欢迎收听。"}')
 Invoke-WebRequest -Uri $env:TTS_URL -Method Post -ContentType "application/json" -Body $body -OutFile speech.wav
 ```
+
+每个音色最多同时保留 100 条有效链接，可撤销不用的链接释放名额。限时链接最长可设为 10 年。
 
 每条链接固定导出时已保存的参数。后续编辑音色不改变旧链接，请保留相应的引擎、参考音频和权重文件。可单独「撤销」某条链接，删除音色会撤销其全部链接。密钥无效或过期返回 `401`，已有任务正在生成返回 `409`，引擎不可用返回 `503`。API 使用临时 WAV，不把调用文本和音频写入网页历史。
 

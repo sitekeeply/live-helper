@@ -15,7 +15,9 @@ Download a package from [GitHub Releases](https://github.com/sitekeeply/tts-work
 | Linux x64 with a systemd user session | `*-linux-x64.tar.gz` | Extract and run `./install.sh` as your user. |
 | macOS Apple silicon or Intel | `*-macos-arm64.tar.gz` or `*-macos-x64.tar.gz` | Extract and run `Install.command` as your user. The launch agent starts at login. |
 
-**Open [http://127.0.0.1:7860](http://127.0.0.1:7860) on the installed machine.** The console opens while the service downloads the two engines in the background. Wait for the installation banner to disappear before synthesizing. Loading and warming up the models can take several more minutes on CPU. The first request waits for the engine to be ready. You can verify packages against the SHA256SUMS file in the release.
+**Open [http://127.0.0.1:7860](http://127.0.0.1:7860) on the installed machine.** The console opens while the service downloads the two engines in the background. Wait for the installation banner to disappear before synthesizing. Loading and warming up the models can take several more minutes on CPU. The first request waits for the engine to be ready.
+
+Verify packages against the SHA256SUMS file in the release. The workflow does not sign the Windows MSI with a publisher certificate or notarize macOS archives.
 
 The installer includes the server and uv. First start needs internet access for Python 3.10, FFmpeg, isolated dependencies, [Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) and [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS). The public models and language resources alone are about 7.5 GB. Allow additional disk space for packages, caches and WAVs. Source archives and weights are pinned and verified. The defaults use a public sample clip and base weights. No private training data, personal recordings or fine-tuned weights ship in a release. Check the upstream terms for your use case.
 
@@ -56,6 +58,8 @@ PowerShell users can call the same URL stored in `$env:TTS_URL`.
 $body = [Text.Encoding]::UTF8.GetBytes('{"text":"你好，欢迎收听。"}')
 Invoke-WebRequest -Uri $env:TTS_URL -Method Post -ContentType "application/json" -Body $body -OutFile speech.wav
 ```
+
+Each voice supports up to 100 active URLs. Timed URLs can be valid for up to ten years. Revoke unused links to free a slot.
 
 Only `text` is accepted as synthesis input. Each URL captures the saved voice parameters at export. Editing the voice leaves older URLs unchanged. Keep the referenced audio, engine and weights available. Revoke individual links with **撤销**. Deleting the voice revokes all its links. Invalid or expired keys return `401`, concurrent generation returns `409`, and an unavailable engine returns `503`. API calls use temporary WAVs and do not populate console history.
 
