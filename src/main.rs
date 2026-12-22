@@ -201,16 +201,53 @@ async fn voice_delete(State(a): State<App>, Path(k): Path<String>) -> R<Json<Val
 async fn refs(State(a): State<App>) -> Json<Vec<Value>> {
     Json(a.paths.ref_list())
 }
-async fn history(State(a): State<App>) -> Json<Vec<Item>> {
-    Json(
-        a.db.lock()
-            .unwrap()
-            .history
-            .iter()
-            .take(50)
-            .cloned()
-            .collect(),
+async fn history(State(a): State<App>) -> impl IntoResponse {
+    let db = a.db.lock().unwrap();
+    (
+        [
+            ("x-history-total", db.history.len().to_string()),
+            ("etag", format!("\"{}\"", db.history_version)),
+        ],
+        Json(db.history.iter().take(50).cloned().collect::<Vec<_>>()),
     )
+}
+async fn delete_history(State(a): State<App>, Path(file): Path<String>) -> R<Json<Value>> {
+    if !wavname(&file) {
+        return Err(bad("无效的音频文件名"));
+    }
+    remove_history(a, Some(file), None).await
+}
+async fn clear_history(State(a): State<App>, headers: HeaderMap) -> R<Json<Value>> {
+    // A different LAN client may have generated a clip while the dialog was open.
+    let expected = headers.get("if-match").cloned();
+    remove_history(a, None, expected).await
+}
+async fn remove_history(
+    a: App,
+    file: Option<String>,
+    expected: Option<axum::http::HeaderValue>,
+) -> R<Json<Value>> {
+    tokio::task::spawn_blocking(move || {
+        let mut db = a.db.lock().unwrap();
+        if expected.is_some_and(|tag| tag != format!("\"{}\"", db.history_version)) {
+            return Err(Fault(
+                StatusCode::PRECONDITION_FAILED,
+                "生成历史已变更，未清空。请核对后重试。",
+            ));
+        }
+        let count = db.delete_history(&a.paths, file.as_deref()).map_err(|_| {
+            Fault(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "删除未完成，请检查存储权限及音频是否被用作参考。",
+            )
+        })?;
+        if count == 0 && file.is_some() {
+            return Err(Fault(StatusCode::NOT_FOUND, "该记录已不存在"));
+        }
+        Ok(Json(json!({"ok":true,"deleted":count})))
+    })
+    .await
+    .map_err(|_| internal())?
 }
 async fn file(p: PathBuf, req: Request) -> R<Response> {
     Ok(ServeFile::new(p)
@@ -299,6 +336,7 @@ async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>
             let _ = std::fs::remove_file(a.paths.outputs.join(&item.file));
             return Err(internal());
         }
+        db.history_version = id();
         Ok(Json(item))
     })
     .await
@@ -462,7 +500,8 @@ async fn main() -> anyhow::Result<()> {
             "/api/upload-ref",
             post(upload).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
-        .route("/api/history", get(history))
+        .route("/api/history", get(history).delete(clear_history))
+        .route("/api/history/{file}", axum::routing::delete(delete_history))
         .route("/api/generate", post(generate))
         .route("/outputs/{file}", get(output))
         .route("/ref-audio", get(ref_file))

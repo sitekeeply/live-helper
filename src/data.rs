@@ -266,6 +266,7 @@ pub struct Item {
 pub struct Db {
     pub voices: Vec<Voice>,
     pub history: Vec<Item>,
+    pub history_version: String,
     pub settings: Settings,
 }
 fn read<T: DeserializeOwned>(p: &Path, default: T) -> Result<T> {
@@ -286,6 +287,61 @@ pub fn save<T: Serialize + ?Sized>(dir: &Path, file: &str, data: &T) -> Result<(
     Ok(())
 }
 impl Db {
+    /// The caller holds the same DB lock as generation. Only move files named by
+    /// stored entries, never an arbitrary client path or all files in outputs/.
+    pub fn delete_history(&mut self, paths: &Paths, file: Option<&str>) -> Result<usize> {
+        let (removed, remaining): (Vec<_>, Vec<_>) = self
+            .history
+            .iter()
+            .partition(|item| file.is_none_or(|name| item.file == name));
+        let count = removed.len();
+        if count == 0 {
+            return Ok(0);
+        }
+
+        // Renames on the same filesystem are reversible until history.json commits.
+        // A WAV that is already missing should not leave an undeletable entry.
+        if !fs::symlink_metadata(&paths.outputs)?.is_dir() {
+            bail!("invalid output directory");
+        }
+        let staging = tempfile::tempdir_in(&paths.outputs)?;
+        let mut moved = Vec::new();
+        let result = (|| -> Result<()> {
+            for item in removed {
+                if !wavname(&item.file) {
+                    bail!("invalid history file");
+                }
+                let src = paths.outputs.join(&item.file);
+                match fs::symlink_metadata(&src) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Ok(meta) if meta.is_file() => {}
+                    _ => bail!("invalid output file"),
+                }
+                if paths.configured.iter().any(|(_, _, path)| path == &src) {
+                    bail!("output in use as a reference");
+                }
+                let dst = staging.path().join(&item.file);
+                fs::rename(&src, &dst)?;
+                moved.push((src, dst));
+            }
+            save(&paths.data, "history.json", &remaining)
+        })();
+        if let Err(error) = result {
+            // Keep any unrestored files for recovery even if a rollback itself fails.
+            let dir = staging.keep();
+            for (src, dst) in moved {
+                let _ = fs::rename(dst, src);
+            }
+            let _ = fs::remove_dir(dir);
+            return Err(error);
+        }
+        self.history
+            .retain(|item| file.is_some_and(|name| item.file != name));
+        self.history_version = id();
+        staging.close()?;
+        Ok(count)
+    }
+
     pub fn load(p: &Paths) -> Result<Self> {
         let mut defaults = vec![];
         for (id, n, e, r) in [
@@ -333,6 +389,7 @@ impl Db {
         Ok(Self {
             voices,
             history: history.into_iter().filter(|i| wavname(&i.file)).collect(),
+            history_version: id(),
             settings,
         })
     }
@@ -341,6 +398,73 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn history_fixture() -> (tempfile::TempDir, Paths, Db) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            data: dir.path().to_owned(),
+            outputs: dir.path().join("outputs"),
+            refs: dir.path().join("refs"),
+            weights: dir.path().join("weights"),
+            configured: vec![],
+        };
+        fs::create_dir(&paths.outputs).unwrap();
+        let mut db = Db::load(&paths).unwrap();
+        for i in 0..52 {
+            let file = format!("录音-{i}.wav");
+            fs::write(paths.outputs.join(&file), b"test").unwrap();
+            db.history.push(Item {
+                file,
+                text: "你好".into(),
+                voice: "测试".into(),
+                emotion: "亲切".into(),
+                time: "01-01 00:00".into(),
+                gen_s: 1.,
+                switch_s: None,
+            });
+        }
+        (dir, paths, db)
+    }
+
+    #[test]
+    fn deleting_history_persists_and_clears_beyond_the_visible_page() {
+        let (_dir, paths, mut db) = history_fixture();
+        let first = "录音-0.wav";
+        assert_eq!(db.delete_history(&paths, Some(first)).unwrap(), 1);
+        assert!(!paths.outputs.join(first).exists());
+        let mut db = Db::load(&paths).unwrap();
+        assert_eq!(db.history.len(), 51);
+        assert_eq!(db.delete_history(&paths, None).unwrap(), 51);
+        assert!(Db::load(&paths).unwrap().history.is_empty());
+        assert_eq!(fs::read_dir(&paths.outputs).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn failed_history_write_restores_staged_audio() {
+        let (_dir, paths, mut db) = history_fixture();
+        let version = db.history_version.clone();
+        fs::create_dir(paths.data.join("history.json")).unwrap();
+        assert!(db.delete_history(&paths, None).is_err());
+        assert_eq!(db.history_version, version);
+        assert_eq!(db.history.len(), 52);
+        for item in db.history {
+            assert_eq!(fs::read(paths.outputs.join(item.file)).unwrap(), b"test");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_history_does_not_follow_links() {
+        let (_dir, paths, mut db) = history_fixture();
+        let link = paths.outputs.join(&db.history[1].file);
+        let target = paths.data.join("reference.wav");
+        fs::write(&target, b"keep").unwrap();
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(db.delete_history(&paths, None).is_err());
+        assert!(paths.outputs.join(&db.history[0].file).exists());
+        assert_eq!(fs::read(link).unwrap(), b"keep");
+    }
+
     #[test]
     fn reference_and_output_keys_are_filenames_not_paths() {
         assert!(wavname("参考音频-a1.wav"));

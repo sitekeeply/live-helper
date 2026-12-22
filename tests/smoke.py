@@ -117,7 +117,35 @@ def run_test():
                 except OSError:time.sleep(.1)
             assert s["settings"]["preload_gpt"] is False and len(req("/api/history"))==4
             assert not any(str(root) in json.dumps(req(e)) for e in ["/api/status","/api/voices","/api/refs","/api/history"])
-            print("OK: warmup, model probe, cached prompts, both adapters, weight swap, CRUD, upload+FFmpeg, range playback, busy, retry, persistence, path/origin boundaries")
+            # Only indexed WAVs can be removed. A stale clear must not delete a new result.
+            def snapshot():
+                with urllib.request.urlopen(base+"/api/history",timeout=5) as response:
+                    return json.load(response),response.headers["ETag"],int(response.headers["X-History-Total"])
+            items,tag,total=snapshot()
+            assert total==len(items)==4 and tag
+            outputs=root/"data"/"outputs"
+            unrelated=put(outputs,"unrelated.wav","keep")
+            file=items[0]["file"]
+            req("/api/history/"+file,method="DELETE",headers={"Origin":"https://invalid.example"},code=403)
+            req("/api/history",method="DELETE",headers={"Origin":"https://invalid.example"},code=403)
+            req("/api/history/unrelated.wav",method="DELETE",code=404)
+            req("/api/history/..%2Foutside.wav",method="DELETE",code=400)
+            assert snapshot()==(items,tag,total) and (outputs/file).exists()
+            assert req("/api/history/"+file,method="DELETE")["deleted"]==1
+            req("/outputs/"+file,code=404)
+            req("/api/history/"+file,method="DELETE",code=404)
+            assert not (outputs/file).exists() and req("/api/history")==items[1:]
+            _,tag,_=snapshot()
+            req("/api/generate",{"text":"新记录","voice_id":vs[0]["id"]})
+            req("/api/history",method="DELETE",headers={"If-Match":tag},code=412)
+            items,newtag,total=snapshot()
+            assert total==4 and newtag!=tag and all((outputs/x["file"]).is_file() for x in items)
+            (outputs/items[1]["file"]).unlink()
+            assert req("/api/history",method="DELETE",headers={"If-Match":newtag})["deleted"]==total
+            assert req("/api/history")==[] and json.loads((root/"data"/"history.json").read_bytes())==[]
+            assert list(outputs.iterdir())==[unrelated] and unrelated.read_text()=="keep"
+            assert req("/ref-audio?path="+quote(up["path"]),raw=True).startswith(b"RIFF")
+            print("OK: warmup, model probe, cached prompts, both adapters, weight swap, CRUD, upload+FFmpeg, range playback, busy, retry, persistence, history deletion, path/origin boundaries")
         finally:
             p.terminate();p.wait(timeout=15)
 if __name__=="__main__":run_test()

@@ -371,6 +371,10 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .new-voice:hover { background: #ebe6ff }
 .new-voice .icon { width: 18px; height: 18px; stroke-width: 2.1 }
 .recent { display: flex; flex: 1; flex-direction: column; min-height: 220px }
+.history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+#clearHistory { min-height: 34px; padding: 0 8px; margin: -3px -8px -3px 0; border-radius: 8px; font-size: 13px; color: var(--secondary) }
+#clearHistory:hover { background: #fff0f2; color: var(--danger) }
+#historyError:not(:empty) { color: var(--danger); font-size: 13px; margin-top: 10px }
 #history {
   flex: 1;
   display: flex;
@@ -386,8 +390,23 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .empty svg { display: block; width: 142px; margin: 0 auto 8px }
 .hist { padding: 14px 0; overflow-wrap: anywhere }
 .hist + .hist { border-top: 1px solid var(--line) }
+.hist .icon-btn { float: right; margin: -6px 0 2px 8px }
 .hist p { white-space: pre-wrap }
 .hist audio { height: 36px }
+#deleteDlg { width: min(408px, 92%) }
+#deleteDlg h2 { display: flex; align-items: center; gap: 10px }
+#deleteDlg .icon { color: var(--danger) }
+#deleteWarning { color: var(--secondary); margin-top: 12px }
+#deletePreview {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--secondary);
+  background: #f6f7fb;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#confirmDelete { background: var(--danger); box-shadow: none }
 
 /* Voice editor */
 dialog {
@@ -671,10 +690,14 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
     </section>
 
     <section class="panel recent" aria-labelledby="historyTitle">
-      <h2 id="historyTitle">
-        <svg class="icon" aria-hidden="true"><use href="#clock"/></svg>生成历史
-        <span id="historyCount" class="count"></span>
-      </h2>
+      <div class="history-head">
+        <h2 id="historyTitle">
+          <svg class="icon" aria-hidden="true"><use href="#clock"/></svg>生成历史
+          <span id="historyCount" class="count"></span>
+        </h2>
+        <button id="clearHistory" hidden>清空全部</button>
+      </div>
+      <p id="historyError" role="alert"></p>
       <div id="history" role="group" aria-labelledby="historyTitle">
         <div class="empty" id="noHistory" hidden>
           <svg viewBox="0 0 150 88" aria-hidden="true">
@@ -705,6 +728,21 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
     </section>
   </aside>
 </main>
+
+<dialog id="deleteDlg" aria-labelledby="deleteTitle" aria-describedby="deleteWarning deletePreview">
+  <div class="dialog-body">
+    <h2><svg class="icon" aria-hidden="true"><use href="#delete"/></svg><span id="deleteTitle"></span></h2>
+    <p id="deleteWarning"></p>
+    <div id="deletePreview">
+      <p id="deleteText"></p>
+      <p class="meta" id="deleteMeta"></p>
+    </div>
+  </div>
+  <div class="dialog-foot">
+    <button class="btn" id="cancelDelete" autofocus>取消</button>
+    <button class="primary" id="confirmDelete"></button>
+  </div>
+</dialog>
 
 <dialog id="dlg" aria-labelledby="dlgTitle">
   <div class="dialog-head">
@@ -823,15 +861,20 @@ function drawRibbon() {
 }
 drawRibbon();
 
-async function api(url, options) {
+async function request(url, options) {
   const response = await fetch(url, options).catch(() => {
     throw new Error('无法连接工作台，请检查本地服务');
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.detail || '请求失败（' + response.status + '）');
+    const failure = new Error(error.detail || '请求失败（' + response.status + '）');
+    failure.status = response.status;
+    throw failure;
   }
-  return response.json();
+  return response;
+}
+async function api(url, options) {
+  return (await request(url, options)).json();
 }
 const post = (url, data) => api(url, {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
@@ -982,19 +1025,103 @@ $('voices').onclick = event => {
 };
 
 const outputURL = file => '/outputs/' + encodeURIComponent(file);
-async function loadHistory() {
-  const items = await api('/api/history');
+let historyRequest = 0, historyTotal = 0, historyVersion = '';
+async function loadHistory(resetScroll = true) {
+  const requestId = ++historyRequest;
+  const response = await request('/api/history', {cache: 'no-store'});
+  const items = await response.json();
+  if (requestId !== historyRequest) return;
+  historyVersion = response.headers.get('etag');
+  historyTotal = Number(response.headers.get('x-history-total') ?? items.length);
   $('noHistory').hidden = items.length > 0;
   $('history').tabIndex = items.length ? 0 : -1;
-  $('historyCount').textContent = items.length || '';
-  $('entries').innerHTML = items.map(item => `
-    <article class="hist">
+  $('historyCount').textContent = historyTotal > items.length ? `${items.length} / ${historyTotal}` : items.length || '';
+  $('clearHistory').hidden = !historyTotal;
+
+  // Keep other recordings playing when a row is deleted or a new one arrives.
+  const list = $('entries');
+  const files = new Set(items.map(item => item.file));
+  for (const entry of Array.from(list.children)) {
+    if (files.has(entry.dataset.file)) continue;
+    entry.querySelector('audio').pause();
+    entry.remove();
+  }
+  items.forEach((item, i) => {
+    if (list.children[i]?.dataset.file === item.file) return;
+    const row = document.createElement('article');
+    row.className = 'hist';
+    row.dataset.file = item.file;
+    row.innerHTML = `
+      <button class="icon-btn" data-act="delete" title="删除这条记录" aria-label="删除 ${esc(item.time)} ${esc(item.voice)} 的生成记录">${icon('delete')}</button>
       <p>${esc(item.text)}</p>
       <div class="meta">${esc(item.voice)} · ${esc(item.emotion)} · ${esc(item.time)} · 生成 ${esc(item.gen_s)}s</div>
-      <audio aria-label="${esc(item.voice)} ${esc(item.time)}" controls preload="none" src="${outputURL(item.file)}"></audio>
-    </article>
-  `).join('');
-  $('history').scrollTop = 0;
+      <audio aria-label="${esc(item.voice)} ${esc(item.time)}" controls preload="none" src="${outputURL(item.file)}"></audio>`;
+    list.insertBefore(row, list.children[i] || null);
+  });
+  if (resetScroll) {
+    $('history').scrollTop = 0;
+    $('historyError').textContent = '';
+  }
+}
+
+const deleteDialog = $('deleteDlg');
+function confirmHistoryDeletion(row) {
+  const file = row?.dataset.file;
+  const version = historyVersion;
+  const playerFile = $('player').dataset.file;
+  const hidden = historyTotal - $('entries').childElementCount;
+  $('historyError').textContent = '';
+  $('deleteTitle').textContent = file ? '删除这条生成记录？' : `清空全部 ${historyTotal} 条生成记录？`;
+  $('deleteWarning').textContent = (!file && hidden > 0 ? `包含列表中未显示的 ${hidden} 条记录。` : '')
+    + '对应的 WAV 文件将同时删除，此操作无法撤销。';
+  $('deletePreview').hidden = !row;
+  if (row) {
+    const text = Array.from(row.querySelector('p').textContent);
+    $('deleteText').textContent = text.slice(0, 90).join('') + (text.length > 90 ? '…' : '');
+    $('deleteMeta').textContent = row.querySelector('.meta').textContent;
+  }
+  $('confirmDelete').textContent = file ? '确认删除' : '确认清空';
+  $('confirmDelete').onclick = async () => {
+    $('confirmDelete').disabled = $('cancelDelete').disabled = true;
+    try {
+      const path = file ? '/api/history/' + encodeURIComponent(file) : '/api/history';
+      const headers = file ? {} : {'If-Match': version};
+      await api(path, {method: 'DELETE', headers});
+      if ($('player').dataset.file === (file || playerFile)) clearPlayer();
+    } catch (e) {
+      $('historyError').textContent = e.message;
+      if (file && e.status === 404 && $('player').dataset.file === file) clearPlayer();
+    } finally {
+      $('confirmDelete').disabled = $('cancelDelete').disabled = false;
+      deleteDialog.close();
+    }
+    try {
+      await loadHistory(false);
+      if (!row || !row.isConnected) $('history').focus({preventScroll: true});
+    } catch {
+      $('historyError').textContent = '无法刷新生成历史，请重新加载页面。';
+    }
+  };
+  deleteDialog.showModal();
+}
+$('entries').onclick = event => {
+  const button = event.target.closest('button[data-act="delete"]');
+  if (button) confirmHistoryDeletion(button.closest('.hist'));
+};
+$('clearHistory').onclick = () => confirmHistoryDeletion(null);
+$('cancelDelete').onclick = () => deleteDialog.close();
+deleteDialog.oncancel = event => {
+  if ($('confirmDelete').disabled) event.preventDefault();
+};
+deleteDialog.onclose = () => {
+  $('confirmDelete').onclick = null;
+  $('deleteText').textContent = $('deleteMeta').textContent = '';
+};
+
+function clearPlayer() {
+  $('player').querySelector('audio')?.pause();
+  $('player').replaceChildren();
+  delete $('player').dataset.file;
 }
 $('text').oninput = () => {
   // Match Rust's trimmed Unicode character count, including non-BMP characters.
@@ -1016,6 +1143,8 @@ async function generate() {
   try {
     const result = await post('/api/generate', { text, voice_id: $('voiceSel').value, emotion });
     const url = outputURL(result.file);
+    clearPlayer();
+    $('player').dataset.file = result.file;
     $('player').innerHTML = `
       <audio aria-label="生成结果" controls autoplay src="${url}"></audio>
       <div class="result">
