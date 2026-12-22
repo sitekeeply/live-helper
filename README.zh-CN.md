@@ -185,4 +185,4 @@ python -m unittest discover -s tests -v
 python tests/smoke.py
 ```
 
-[GitHub Actions](.github/workflows/release-all.yml) 会核对 `main` 的推送提交是否对应一个已合并的拉取请求。直接推送不发版。版本号不加 `v` 前缀，默认递增补丁版本。拉取请求可选 `release:minor` 或 `release:major`，两者不可同时使用。也可在 `main` 手动触发发布或重试。四个构建环境的安装检查通过后，才会发布包含五个安装包和 SHA256SUMS 的 正式版本。持续集成使用真实 HTTP、FFmpeg、引擎导入与服务安装测试，推理使用模拟模型，避免每次构建重复下载全部权重。
+在 GitHub 的「操作」页面选择工作流并手动运行。测试、安装包构建和[正式发布](.github/workflows/release-all.yml)可分别启动。推送代码或合并拉取请求不会自动运行。正式发布时选择 `main`，工作流会构建并验证五个安装包，再发布安装包和校验文件。版本号不带 `v` 前缀，默认递增补丁版本。当前提交对应的已合并拉取请求可通过 `release:minor` 或 `release:major` 指定版本增幅，不能同时使用两个标签。

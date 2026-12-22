@@ -1,6 +1,7 @@
 name: Build and verify installers
 
 on:
+  workflow_dispatch:
   workflow_call:
     inputs:
       version:
@@ -23,7 +24,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
-      TTS_WB_RELEASE_VERSION: ${{ inputs.version }}
+      TTS_WB_RELEASE_VERSION: ${{ inputs.version || '0.0.1' }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -54,7 +55,7 @@ jobs:
       - name: Install both Python runtimes and import their inference modules
         run: uv run --no-config --no-project --managed-python --python 3.10 -- python packaging/probe.py
       - name: Package the verified server
-        run: python packaging/build_native.py --target ${{ matrix.target }} --version ${{ inputs.version }}
+        run: python packaging/build_native.py --target ${{ matrix.target }} --version ${{ env.TTS_WB_RELEASE_VERSION }}
       - name: Verify installed DEB and systemd service
         if: runner.os == 'Linux'
         run: |

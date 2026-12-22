@@ -1,11 +1,7 @@
 name: Test
 
 on:
-  push:
-    branches: ["**"]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,20 +13,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Validate release labels
-        if: github.event_name == 'pull_request'
-        env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python3 -c "import json,os,sys; sys.path.insert(0,'packaging'); from semver import bump_for; print(bump_for(json.loads(os.environ['LABELS'])))"
       - run: python3 -m unittest discover -s tests -p 'test_release*.py' -v
       - run: node --test tests/i18n.test.cjs
       - run: cargo test --locked
-  packages:
-    # The merge commit is built by release-all.yml. Same-repo branches already built on push.
-    if: >-
-      (github.event_name == 'push' && github.ref != 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository &&
-        github.event.action != 'labeled' && github.event.action != 'unlabeled')
-    uses: ./.github/workflows/build.yml
-    with:
-      version: "0.0.1"
