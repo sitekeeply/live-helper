@@ -1,5 +1,14 @@
 mod data;
 mod engine;
+mod links;
+mod managed;
+#[cfg(windows)]
+mod service;
+
+const VERSION: &str = match option_env!("TTS_WB_RELEASE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -32,21 +41,26 @@ use tower_http::services::ServeFile;
 type App = Arc<Inner>;
 struct Inner {
     paths: Paths,
+    setup: managed::Setup,
     db: Mutex<Db>,
-    cosy: Engine,
-    gpt: Engine,
+    engines: Vec<Engine>,
     gen: Arc<Semaphore>,
     uploads: Arc<Semaphore>,
     compute: AsyncMutex<()>,
     since: Instant,
 }
 impl Inner {
-    fn engine(&self, k: &str) -> &Engine {
-        if k == "cosyvoice" {
-            &self.cosy
-        } else {
-            &self.gpt
-        }
+    fn engine(&self, k: &str) -> R<&Engine> {
+        self.engines
+            .iter()
+            .find(|e| e.id() == k)
+            .ok_or_else(|| bad("音色引擎未配置"))
+    }
+    fn validate_voice(&self, voice: &Voice) -> R<()> {
+        self.engine(&voice.engine)?;
+        voice
+            .validate()
+            .map_err(|_| bad("音色名称、引擎或参数无效"))
     }
 }
 struct Fault(StatusCode, &'static str);
@@ -76,13 +90,16 @@ fn valid_wav(p: &std::path::Path) -> bool {
         && std::fs::metadata(p).is_ok_and(|m| m.len() > 44)
 }
 fn schedule_warm(a: App) {
+    if a.setup.status().is_some() {
+        return;
+    }
     let settings = a.db.lock().unwrap().settings.clone();
     tokio::spawn(async move {
         for (kind, enabled) in [
             ("cosyvoice", settings.preload_cosy),
             ("gpt-sovits", settings.preload_gpt),
         ] {
-            let e = a.engine(kind);
+            let Ok(e) = a.engine(kind) else { continue };
             if !enabled || e.status().label == "就绪" || !e.begin_warm() {
                 continue;
             }
@@ -96,8 +113,7 @@ fn schedule_warm(a: App) {
                 if let Some(v) = available.first() {
                     if let Ok(dir) = tempfile::tempdir_in(&a.paths.data) {
                         let out = dir.path().join("warm.wav");
-                        if let Ok(j) = engine::job(v, &a.paths, "你好，模型预热。", "", &out)
-                        {
+                        if let Ok(j) = e.job(v, &a.paths, "你好，模型预热。", "", &out) {
                             e.label("预热中");
                             if e.run(&j, true).await.is_ok() {
                                 if !valid_wav(&out) {
@@ -130,10 +146,12 @@ fn schedule_warm(a: App) {
     });
 }
 async fn status(State(a): State<App>) -> Json<Value> {
-    let c = a.cosy.status();
-    let g = a.gpt.status();
+    let c = a.engines[0].status();
+    let g = a.engines[1].status();
+    let engines = a.engines.iter().map(Engine::info).collect::<Vec<_>>();
+    let install = a.setup.status();
     Json(
-        json!({"cosy":c.label,"gpt":g.label,"cosy_ready_s":c.ready_s,"gpt_ready_s":g.ready_s,"busy":a.gen.available_permits()==0,"cached_refs":c.cached,"gpt_weights":g.weights,"emotions":EMOTIONS.iter().map(|e|e.0).collect::<Vec<_>>(),"settings":a.db.lock().unwrap().settings,"uptime_s":a.since.elapsed().as_secs()}),
+        json!({"version": VERSION, "install": install, "engines": engines, "cosy":c.label,"gpt":g.label,"cosy_ready_s":c.ready_s,"gpt_ready_s":g.ready_s,"busy":a.gen.available_permits()==0,"cached_refs":c.cached,"gpt_weights":g.weights,"emotions":EMOTIONS.iter().map(|e|e.0).collect::<Vec<_>>(),"settings":a.db.lock().unwrap().settings,"uptime_s":a.since.elapsed().as_secs()}),
     )
 }
 async fn settings(
@@ -164,7 +182,7 @@ async fn voice_save(State(a): State<App>, Json(mut v): Json<Voice>) -> R<Json<Vo
         v.id = id()
     }
     v.name = v.name.trim().into();
-    v.validate().map_err(|_| bad("音色名称、引擎或参数无效"))?;
+    a.validate_voice(&v)?;
     if !v.reference.is_empty()
         && a.paths.resolve_ref(&v.reference).is_none()
         && !["default-cosy", "default-gpt", "builtin-cosy"].contains(&v.reference.as_str())
@@ -194,6 +212,7 @@ async fn voice_delete(State(a): State<App>, Path(k): Path<String>) -> R<Json<Val
     let mut db = a.db.lock().unwrap();
     let mut vs = db.voices.clone();
     vs.retain(|v| v.id != k);
+    links::remove(&mut db, &a.paths, &k, None)?;
     save(&a.paths.data, "voices.json", &vs).map_err(|_| internal())?;
     db.voices = vs;
     Ok(Json(json!({"ok":true})))
@@ -273,11 +292,7 @@ struct Generate {
     #[serde(default)]
     emotion: String,
 }
-async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>> {
-    let txt = g.text.trim().to_owned();
-    if txt.is_empty() || txt.chars().count() > 1000 {
-        return Err(bad("请输入 1 至 1000 字"));
-    }
+async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Response> {
     if g.emotion.chars().count() > 50 {
         return Err(bad("情绪无效"));
     }
@@ -289,6 +304,27 @@ async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>
             .find(|v| v.id == g.voice_id)
             .cloned()
             .ok_or_else(|| bad("音色不存在"))?;
+    synthesize(a, v, g.text, Some(g.emotion)).await
+}
+
+// Browser generations are added to history. A capability URL returns the WAV
+// directly and keeps both the text and the temporary output out of history.
+async fn synthesize(
+    a: App,
+    v: Voice,
+    text: String,
+    browser_emotion: Option<String>,
+) -> R<Response> {
+    if matches!(v.engine.as_str(), "cosyvoice" | "gpt-sovits") && a.setup.status().is_some() {
+        return Err(Fault(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "内置引擎尚未安装完成，请查看安装进度",
+        ));
+    }
+    let txt = text.trim().to_owned();
+    if txt.is_empty() || txt.chars().count() > 1000 {
+        return Err(bad("请输入 1 至 1000 字"));
+    }
     let permit = a
         .gen
         .clone()
@@ -301,14 +337,22 @@ async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>
     );
     let dir = tempfile::tempdir_in(&a.paths.data).map_err(|_| internal())?;
     let tmp = dir.path().join("clip.wav");
-    let job = engine::job(&v, &a.paths, &txt, &g.emotion, &tmp)
+    let job = a
+        .engine(&v.engine)?
+        .job(
+            &v,
+            &a.paths,
+            &txt,
+            browser_emotion.as_deref().unwrap_or_default(),
+            &tmp,
+        )
         .map_err(|_| bad("请先配置参考音频和可信权重"))?;
     tokio::spawn(async move {
         let _permit = permit;
         let t = Instant::now();
         let _keep = dir;
         let _c = a.compute.lock().await;
-        let e = a.engine(&v.engine);
+        let e = a.engine(&v.engine)?;
         let r = e.run(&job, true).await.map_err(|_| {
             Fault(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -319,12 +363,23 @@ async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>
             e.label("生成失败：无有效音频");
             return Err(Fault(StatusCode::BAD_GATEWAY, "语音引擎未生成有效音频"));
         }
+        let Some(emotion) = browser_emotion else {
+            let wav = tokio::fs::read(&tmp).await.map_err(|_| internal())?;
+            return Ok((
+                [
+                    ("content-type", "audio/wav"),
+                    ("content-disposition", "inline; filename=\"speech.wav\""),
+                ],
+                wav,
+            )
+                .into_response());
+        };
         std::fs::rename(&tmp, a.paths.outputs.join(&fname)).map_err(|_| internal())?;
         let item = Item {
             file: fname,
             text: txt,
             voice: v.name,
-            emotion: g.emotion,
+            emotion,
             time: Local::now().format("%m-%d %H:%M").to_string(),
             gen_s: (t.elapsed().as_secs_f64() * 10.).round() / 10.,
             switch_s: r["switch_s"].as_f64(),
@@ -337,7 +392,7 @@ async fn generate(State(a): State<App>, Json(g): Json<Generate>) -> R<Json<Item>
             return Err(internal());
         }
         db.history_version = id();
-        Ok(Json(item))
+        Ok(Json(item).into_response())
     })
     .await
     .map_err(|_| internal())?
@@ -445,7 +500,12 @@ async fn guard(req: Request, next: Next) -> Response {
     }) {
         return Fault(StatusCode::FORBIDDEN, "不允许跨来源写入").into_response();
     }
+    let private = req.uri().path().starts_with("/api/");
     let mut resp = next.run(req).await;
+    if private {
+        resp.headers_mut()
+            .insert("cache-control", "no-store".parse().unwrap());
+    }
     resp.headers_mut()
         .insert("x-content-type-options", "nosniff".parse().unwrap());
     resp.headers_mut()
@@ -454,9 +514,29 @@ async fn guard(req: Request, next: Next) -> Response {
         .insert("x-frame-options", "DENY".parse().unwrap());
     resp
 }
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let _ = dotenvy::from_filename(".env");
+fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if env::args().nth(1).as_deref() == Some("--service") {
+        return service::dispatch();
+    }
+    run(|| Ok(()), std::future::pending())
+}
+
+fn run(
+    ready: impl FnOnce() -> anyhow::Result<()>,
+    stop: impl std::future::Future<Output = ()>,
+) -> anyhow::Result<()> {
+    let managed = env::args()
+        .skip(1)
+        .any(|arg| matches!(arg.as_str(), "--managed" | "--service"));
+    if managed {
+        let home = env_path("TTS_WB_HOME").unwrap_or(env::current_dir()?);
+        if home.join(".env").is_file() {
+            dotenvy::from_path(home.join(".env"))?;
+        }
+    } else {
+        let _ = dotenvy::from_filename(".env");
+    }
     let mut host = env::var("TTS_WB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let mut port = env::var("TTS_WB_PORT").unwrap_or_else(|_| "7860".into());
     let mut args = env::args().skip(1);
@@ -465,22 +545,40 @@ async fn main() -> anyhow::Result<()> {
             "--host" => host = args.next().ok_or_else(|| anyhow::anyhow!("missing host"))?,
             "--lan" => host = "0.0.0.0".into(),
             "--port" => port = args.next().ok_or_else(|| anyhow::anyhow!("missing port"))?,
+            "--managed" => {}
+            #[cfg(windows)]
+            "--service" => {}
+            "--version" | "-V" => {
+                println!("tts-workbench {VERSION}");
+                return Ok(());
+            }
             "--help" | "-h" => {
-                println!("tts-workbench [--lan | --host IP] [--port PORT]");
+                println!("tts-workbench [--managed] [--lan | --host IP] [--port PORT]\n  --managed  Provision the bundled engines on first start (requires uv)");
                 return Ok(());
             }
             _ => anyhow::bail!("unknown option; try --help"),
         }
     }
     let addr = SocketAddr::new(host.parse()?, port.parse()?);
+    let setup = managed::Setup::configure(managed)?;
+    tokio::runtime::Runtime::new()?.block_on(serve(addr, setup, ready, stop))
+}
+
+async fn serve(
+    addr: SocketAddr,
+    setup: managed::Setup,
+    ready: impl FnOnce() -> anyhow::Result<()>,
+    stop: impl std::future::Future<Output = ()>,
+) -> anyhow::Result<()> {
+    use std::future::IntoFuture;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let paths = Paths::new()?;
     let db = Db::load(&paths)?;
     let a = Arc::new(Inner {
+        setup,
         paths,
         db: Mutex::new(db),
-        cosy: Engine::new("cosyvoice"),
-        gpt: Engine::new("gpt-sovits"),
+        engines: engine::registry()?,
         gen: Arc::new(Semaphore::new(1)),
         uploads: Arc::new(Semaphore::new(2)),
         compute: AsyncMutex::new(()),
@@ -495,6 +593,21 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/settings", post(settings))
         .route("/api/voices", get(voices).post(voice_save))
         .route("/api/voices/{id}", axum::routing::delete(voice_delete))
+        .route(
+            "/api/voices/{id}/links",
+            get(links::list).post(links::create),
+        )
+        .route(
+            "/api/voices/{id}/links/{link}",
+            axum::routing::delete(links::revoke),
+        )
+        .route(
+            "/api/tts/{link}",
+            get(links::by_query)
+                .head(|| async { StatusCode::METHOD_NOT_ALLOWED })
+                .post(links::by_body)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/api/refs", get(refs))
         .route(
             "/api/upload-ref",
@@ -507,11 +620,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/ref-audio", get(ref_file))
         .layer(middleware::from_fn(guard))
         .with_state(a.clone());
-    schedule_warm(a);
+    ready()?;
+    managed::Setup::start(a);
     println!(
         "TTS workbench listening on port {}",
         listener.local_addr()?.port()
     );
-    axum::serve(listener, router).await?;
+    tokio::select! {
+        result = axum::serve(listener, router).into_future() => result?,
+        _ = stop => {}
+    }
     Ok(())
 }

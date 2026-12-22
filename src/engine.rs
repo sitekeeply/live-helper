@@ -1,5 +1,8 @@
+use crate::data::{env_path, identifier, Paths, Voice};
 use anyhow::{bail, Context, Result};
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::{
     env,
     process::Stdio,
@@ -24,26 +27,79 @@ pub struct Status {
     pub cached: usize,
     pub weights: Value,
 }
+/// Commands are read only from a trusted, local administrator file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Adapter {
+    id: String,
+    name: String,
+    command: Vec<String>,
+    #[serde(default)]
+    requires_reference: bool,
+}
+
+impl Adapter {
+    fn builtin(id: &str, name: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            command: vec![],
+            requires_reference: true,
+        }
+    }
+    fn command(&self) -> Command {
+        if let Some((bin, args)) = self.command.split_first() {
+            let mut c = Command::new(bin);
+            c.args(args);
+            return c;
+        }
+        let bin = env_path(if self.id == "cosyvoice" {
+            "COSYVOICE_PYTHON"
+        } else {
+            "GPT_SOVITS_PYTHON"
+        })
+        .unwrap_or_else(|| "python".into());
+        let mut c = Command::new(bin);
+        c.args(["-u", "-c", BRIDGE, &self.id])
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TRANSFORMERS_OFFLINE", "1");
+        c
+    }
+}
+
+pub fn registry() -> Result<Vec<Engine>> {
+    let mut adapters = vec![
+        Adapter::builtin("cosyvoice", "CosyVoice"),
+        Adapter::builtin("gpt-sovits", "GPT-SoVITS"),
+    ];
+    if let Some(file) = env_path("TTS_WB_ENGINES") {
+        let config = std::fs::read(file).context("cannot read TTS_WB_ENGINES")?;
+        for item in
+            serde_json::from_slice::<Vec<Adapter>>(&config).context("invalid TTS_WB_ENGINES")?
+        {
+            if !identifier(&item.id)
+                || item.name.trim().is_empty()
+                || item.name.chars().count() > 60
+                || item.command.first().is_none_or(|c| c.trim().is_empty())
+                || adapters.iter().any(|a| a.id == item.id)
+            {
+                bail!("engine needs a unique ID, display name and non-empty command")
+            }
+            adapters.push(item);
+        }
+    }
+    Ok(adapters.into_iter().map(Engine::new).collect())
+}
+
 struct Pipe {
     child: Child,
     input: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
 }
 impl Pipe {
-    async fn start(kind: &str) -> Result<Self> {
-        let bin = env::var(if kind == "cosyvoice" {
-            "COSYVOICE_PYTHON"
-        } else {
-            "GPT_SOVITS_PYTHON"
-        })
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "python".into());
-        let mut c = Command::new(bin);
-        c.args(["-u", "-c", BRIDGE, kind])
-            .env("PYTHONIOENCODING", "utf-8")
-            .env("HF_HUB_OFFLINE", "1")
-            .env("TRANSFORMERS_OFFLINE", "1")
+    async fn start(adapter: &Adapter) -> Result<Self> {
+        let mut c = adapter.command();
+        c.env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(if env::var("TTS_WB_LOCAL_DEBUG").as_deref() == Ok("1") {
@@ -79,16 +135,16 @@ impl Pipe {
     }
 }
 pub struct Engine {
-    kind: &'static str,
+    adapter: Adapter,
     pipe: Mutex<Option<Pipe>>,
     status: StdMutex<Status>,
     epoch: Instant,
     warming: AtomicBool,
 }
 impl Engine {
-    pub fn new(kind: &'static str) -> Self {
+    fn new(adapter: Adapter) -> Self {
         Self {
-            kind,
+            adapter,
             pipe: Mutex::new(None),
             status: StdMutex::new(Status {
                 label: "未加载",
@@ -99,6 +155,13 @@ impl Engine {
             epoch: Instant::now(),
             warming: AtomicBool::new(false),
         }
+    }
+    pub fn id(&self) -> &str {
+        &self.adapter.id
+    }
+    pub fn info(&self) -> Value {
+        json!({"id": self.id(), "name": self.adapter.name,
+               "requires_reference": self.adapter.requires_reference, "status": self.status().label})
     }
     pub fn status(&self) -> Status {
         if let Ok(mut slot) = self.pipe.try_lock() {
@@ -136,7 +199,7 @@ impl Engine {
         }
         if p.is_none() {
             self.reset("加载中");
-            match Pipe::start(self.kind).await {
+            match Pipe::start(&self.adapter).await {
                 Ok(w) => {
                     *p = Some(w);
                     self.label("已加载，待预热")
@@ -200,36 +263,62 @@ impl Engine {
         }
         unreachable!()
     }
-}
-pub fn job(
-    v: &crate::data::Voice,
-    paths: &crate::data::Paths,
-    text: &str,
-    emotion: &str,
-    out: &std::path::Path,
-) -> Result<Value> {
-    let reference = paths
-        .resolve_ref(&v.reference)
-        .context("missing reference")?;
-    let ins = crate::data::EMOTIONS
-        .iter()
-        .find(|(key, _)| *key == emotion)
-        .map(|x| x.1)
-        .unwrap_or_else(|| {
-            if v.instruct.is_empty() {
-                crate::data::EMOTIONS[0].1
-            } else {
-                &v.instruct
-            }
-        });
-    let weight = |s: &str, k: &str| -> Result<Option<std::path::PathBuf>> {
-        if s.is_empty() {
-            Ok(None)
+    fn files(
+        &self,
+        v: &Voice,
+        paths: &Paths,
+    ) -> Result<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)> {
+        let reference = if v.reference.is_empty() && !self.adapter.requires_reference {
+            None
         } else {
-            Ok(Some(paths.weight(s, k).context("missing weights")?))
-        }
-    };
-    Ok(
-        json!({"ref":reference,"ref_text":v.ref_text,"instruct":ins,"speed":v.speed,"temperature":v.temperature,"top_p":v.top_p,"repetition_penalty":v.repetition_penalty,"text":text,"out":out,"gpt_weights":weight(&v.gpt_weights,"gpt")?,"vits_weights":weight(&v.vits_weights,"vits")?}),
-    )
+            Some(
+                paths
+                    .resolve_ref(&v.reference)
+                    .context("missing reference")?,
+            )
+        };
+        let weight = |s: &str, kind: &str| -> Result<Option<PathBuf>> {
+            if s.is_empty() || self.id() != "gpt-sovits" {
+                Ok(None)
+            } else {
+                Ok(Some(paths.weight(s, kind).context("missing weights")?))
+            }
+        };
+        Ok((
+            reference,
+            weight(&v.gpt_weights, "gpt")?,
+            weight(&v.vits_weights, "vits")?,
+        ))
+    }
+
+    pub fn validate_files(&self, v: &Voice, paths: &Paths) -> Result<()> {
+        self.files(v, paths).map(|_| ())
+    }
+
+    pub fn job(
+        &self,
+        v: &Voice,
+        paths: &Paths,
+        text: &str,
+        emotion: &str,
+        out: &std::path::Path,
+    ) -> Result<Value> {
+        let (reference, gpt, vits) = self.files(v, paths)?;
+        let ins = crate::data::EMOTIONS
+            .iter()
+            .find(|(key, _)| *key == emotion)
+            .map(|x| x.1)
+            .unwrap_or_else(|| {
+                if v.instruct.is_empty() && self.id() == "cosyvoice" {
+                    crate::data::EMOTIONS[0].1
+                } else {
+                    &v.instruct
+                }
+            });
+        Ok(json!({
+            "ref":reference,"ref_text":v.ref_text,"instruct":ins,"speed":v.speed,
+            "temperature":v.temperature,"top_p":v.top_p,"repetition_penalty":v.repetition_penalty,
+            "text":text,"out":out,"gpt_weights":gpt,"vits_weights":vits,
+        }))
+    }
 }

@@ -9,3 +9,6 @@ __pycache__/
 *.pth
 *.safetensors
 *.log
+
+/dist/
+/runtime/
