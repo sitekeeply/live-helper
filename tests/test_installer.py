@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging/runtime"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
 import install
+import native
 from build_msi import NS, make_source
 from build_native import assets, stage_docs
 
@@ -81,6 +82,37 @@ class Download(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install.extract_wheel(archive, target)
         self.assertFalse((self.root / "bad").exists())
+
+    def test_private_windows_dlls_follow_the_engine_and_restore_path(self):
+        archive = self.root / "mkl.whl"
+        packages = self.root / "cosy"
+        with zipfile.ZipFile(archive, "w") as wheel:
+            wheel.writestr("mkl.data/data/Library/bin/mkl_intel_thread.1.dll", b"stub")
+        install.extract_wheel(archive, packages)
+        directory = packages / "Library" / "bin"
+        self.assertTrue((directory / "mkl_intel_thread.1.dll").is_file())
+
+        with (
+            patch.object(native.sys, "platform", "win32"),
+            patch.object(native.os, "add_dll_directory", create=True) as register,
+            patch.dict(native.os.environ, PATH="ffmpeg"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "import failed"):
+                with native.engine_dlls(packages):
+                    register.assert_called_once_with(str(directory))
+                    register.return_value.__exit__.assert_not_called()
+                    self.assertEqual(native.os.environ["PATH"].split(native.os.pathsep),
+                                     [str(directory), "ffmpeg"])
+                    raise RuntimeError("import failed")
+            register.return_value.__exit__.assert_called_once()
+            self.assertEqual(native.os.environ["PATH"], "ffmpeg")
+            with native.engine_dlls(self.root / "gpt"):
+                self.assertEqual(native.os.environ["PATH"], "ffmpeg")
+            register.assert_called_once()
+            native.os.environ["PATH"] = ""
+            with native.engine_dlls(packages):
+                self.assertEqual(native.os.environ["PATH"], str(directory))
+            self.assertEqual(native.os.environ["PATH"], "")
 
     def test_offline_packages_retry_reuse_and_atomic_activation(self):
         archive = self.root / "sample.whl"

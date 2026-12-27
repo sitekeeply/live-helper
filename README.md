@@ -191,6 +191,8 @@ uv run --no-config --no-project --managed-python --python 3.10 --with-requiremen
 cargo run --release --locked -- --managed
 ```
 
+After building the runtime, run `python tests/test_native_runtime.py` to test the worker with an empty `PATH`. On Windows the test uses Rust to build a temporary DLL in the engine’s `Library\bin` directory and checks that the worker loads it by name. Installed builds need no system `PATH` changes.
+
 ```sh
 node --test tests/i18n.test.cjs
 cargo fmt --check

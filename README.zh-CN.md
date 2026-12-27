@@ -209,6 +209,8 @@ uv run --no-config --no-project --managed-python --python 3.10 --with-requiremen
 cargo run --release --locked -- --managed
 ```
 
+构建运行时后，可用 `python tests/test_native_runtime.py` 在空 `PATH` 下检查工作进程。Windows 测试会用 Rust 在临时引擎的 `Library\bin` 中生成一个专用 DLL，检查工作进程能否按名称加载它。安装包用户无需配置系统 `PATH`。
+
 ```sh
 node --test tests/i18n.test.cjs
 cargo fmt --check

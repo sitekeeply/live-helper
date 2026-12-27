@@ -3,9 +3,8 @@ import multiprocessing
 import os
 import site
 import sys
+from contextlib import contextmanager
 from pathlib import Path
-
-import certifi
 
 import install
 
@@ -13,14 +12,27 @@ import install
 NAMES = {"cosyvoice": "cosy", "gpt-sovits": "gpt"}
 
 
-def activate(root, kind):
-    # Never import from the system user's site directory or another engine.
-    packages = install.package_dir(root, NAMES[kind])
-    site.addsitedir(str(packages))
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
-    os.environ["PYTHONNOUSERSITE"] = "1"
-    os.environ["NLTK_DATA"] = str(root / "nltk_data")
+@contextmanager
+def engine_dlls(packages):
+    # Windows wheels put MKL and its dependencies under the engine's prefix.
+    # In a frozen worker sys.exec_prefix points at the PyInstaller bundle.
+    directory = packages / "Library" / "bin"
+    if sys.platform != "win32" or not directory.is_dir():
+        yield
+        return
+
+    # Extension imports use AddDllDirectory. Native libraries can also use
+    # LoadLibraryW for lazy dependencies, so keep both paths live until exit.
+    previous = os.environ.get("PATH")
+    with os.add_dll_directory(str(directory)):
+        os.environ["PATH"] = str(directory) + (os.pathsep + previous if previous else "")
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = previous
 
 
 def probe(root, kind):
@@ -32,6 +44,11 @@ def probe(root, kind):
     import soundfile
     import torch
     import torchaudio
+
+    # Exercise the CPU backend too. MKL loads some DLLs only on first use.
+    matrix = torch.ones((32, 32), device="cpu")
+    if (matrix @ matrix)[0, 0].item() != 32:
+        raise RuntimeError("CPU matrix multiplication failed")
 
     if kind == "cosyvoice":
         folder = root / "CosyVoice"
@@ -52,6 +69,8 @@ def probe(root, kind):
 
 
 def main(args):
+    import certifi
+
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if stream is not None:
             stream.reconfigure(encoding="utf-8")
@@ -75,14 +94,20 @@ def main(args):
     if len(args) == 3 and args[0] in ("worker", "probe") and args[1] in NAMES:
         action, kind, folder = args
         root = Path(folder).resolve()
-        activate(root, kind)
-        if action == "probe":
-            probe(root, kind)
-            return 0
-        sys.argv[1:] = [kind]
-        import engine
+        packages = install.package_dir(root, NAMES[kind])
+        with engine_dlls(packages):
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+            os.environ["PYTHONNOUSERSITE"] = "1"
+            os.environ["NLTK_DATA"] = str(root / "nltk_data")
+            site.addsitedir(str(packages))
+            if action == "probe":
+                probe(root, kind)
+                return 0
+            sys.argv[1:] = [kind]
+            import engine
 
-        return engine.main()
+            return engine.main()
     raise SystemExit("Expected check, install, prepare, probe or worker")
 
 
