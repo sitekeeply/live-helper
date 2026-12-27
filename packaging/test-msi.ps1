@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 $packages = @(Get-ChildItem -LiteralPath dist -File -Filter "live-helper-*-windows-x64.msi")
 if ($packages.Count -ne 1) { throw "Expected one MSI" }
 $package = $packages[0].FullName
+$setup = [System.IO.Path]::ChangeExtension($package, '.exe')
 $exe = Join-Path $env:ProgramFiles 'TTS Workbench\tts-workbench.exe'
 $state = Join-Path $env:ProgramData 'TTSWorkbench'
 if ((Test-Path $exe) -or (Test-Path $state)) { throw 'Expected a clean test runner' }
@@ -23,19 +24,25 @@ function Invoke-WorkbenchMsi([string]$Verb, [string]$Installer) {
 }
 
 # Generate two product IDs with the same version and upgrade code, as on a re-release.
-$previous = Join-Path $env:RUNNER_TEMP 'previous.msi'
-Move-Item -LiteralPath $package -Destination $previous
-python packaging/build_native.py --target windows-x64 --version $env:TTS_WB_RELEASE_VERSION
-if ($LASTEXITCODE -ne 0) { throw 'MSI rebuild failed' }
-$installed = $previous
-Invoke-WorkbenchMsi '/i' $installed
+$upgradeDir = Join-Path $env:RUNNER_TEMP 'upgrade'
+$upgrade = Join-Path $upgradeDir (Split-Path -Leaf $package)
+$installed = $package
+$proc = Start-Process -FilePath $setup -ArgumentList '--quiet' -PassThru -Wait
+if ($proc.ExitCode -ne 0) { throw "EXE installation failed with exit code $($proc.ExitCode)" }
 try {
+    $bin = Split-Path -Parent $exe
+    if (!(Test-Path (Join-Path $bin 'live-helper-runtime.exe'))) { throw 'Missing packaged runtime' }
+    if (Get-ChildItem -LiteralPath $bin -File | Where-Object { $_.Name -match '^(uv|python.*)\.exe$|\.py$' }) {
+        throw 'The package contains a separate Python launcher, uv or Python script'
+    }
     python packaging/check_console.py
     if ($LASTEXITCODE -ne 0) { throw 'Fresh installation failed' }
+    python packaging/build_native.py --target windows-x64 --version $env:TTS_WB_RELEASE_VERSION --msi-only --dist-dir $upgradeDir
+    if ($LASTEXITCODE -ne 0) { throw 'MSI rebuild failed' }
     $sentinel = Join-Path $state 'data\preserve.txt'
     Set-Content -LiteralPath $sentinel -Value 'test'
-    Invoke-WorkbenchMsi '/i' $package
-    $installed = $package
+    Invoke-WorkbenchMsi '/i' $upgrade
+    $installed = $upgrade
     if ((Get-Content -LiteralPath $sentinel) -ne 'test') { throw 'Upgrade removed user data' }
     if (!(Test-Path $exe)) { throw 'Missing server' }
     $svc = Get-CimInstance Win32_Service -Filter "Name='TTSWorkbench'"

@@ -525,7 +525,13 @@ class MediaSource(unittest.TestCase):
                         dict(cmd, obs=True, voice_id="unknown")]:
             self.api("/assistant/start", invalid, expect=400)
         self.api("/assistant/start", cmd, expect=409)
-        self.api("/assistant/start", dict(cmd, obs=True), expect=409)
+        # The platform check runs before the lookup of the capture session.
+        if os.name == "posix":
+            self.api("/assistant/start", dict(cmd, obs=True), expect=409)
+        else:
+            code, body = self.http("/api/models/assistant/start", json.dumps(dict(cmd, obs=True)).encode())
+            self.assertEqual(code, 400)
+            self.assertIn("不支持 HLS", json.loads(body)["detail"])
         self.assertIsNone(self.api("/assistant")["active"])
 
 

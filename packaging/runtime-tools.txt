@@ -1,0 +1,6 @@
+# CI tools only. No interpreter, uv or pip is launched on the deployment host.
+pyinstaller==6.16.0
+tomli==2.3.0
+packaging==25.0
+pip==25.3
+certifi>=2025.1.31

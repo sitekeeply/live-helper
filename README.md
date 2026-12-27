@@ -66,9 +66,11 @@ Export the same settings for the standalone check. Use `cargo run --locked --exa
 
 ### Windows x64
 
-Download the `.msi` from the [latest release](https://github.com/sitekeeply/live-helper/releases/latest) and double-click it.
+Download `windows-x64.exe` from the [latest release](https://github.com/sitekeeply/live-helper/releases/latest), double-click it and approve the Windows prompt. The standalone `.msi` installs the same service.
 
 ### macOS (Apple silicon and Intel)
+
+Download the `macos-arm64.zip` or `macos-x64.zip` for your Mac, extract it and double-click `Install Live Helper.app`. The app has an ad hoc signature and no Apple notarization. macOS may ask you to verify the developer. You can also use Homebrew.
 
 ```sh
 brew tap sitekeeply/tap
@@ -89,15 +91,15 @@ sudo apt install ./live-helper_*_amd64.deb
 <details>
 <summary>Per-user Linux installation, data directories and service management</summary>
 
-For a per-user installation on Linux x64, download the archive ending in `linux-x64.tar.gz`, extract it and run `./install.sh` inside the extracted folder. This requires glibc 2.35 or later and a systemd user session. Choose one installation method per host.
+For a per-user installation on Linux x64, download the file ending in `linux-x64.run`, use `chmod +x live-helper-*-linux-x64.run` and run it. You can also extract the `linux-x64.tar.gz` archive and run `./install.sh` inside it. This requires glibc 2.35 or later and a systemd user session. Choose one installation method per host.
 
 | Platform | Example package (0.0.1) | State directory |
 | --- | --- | --- |
-| Windows x64 | `live-helper-0.0.1-windows-x64.msi` | `%ProgramData%\TTSWorkbench` |
-| Apple silicon Mac | `live-helper-0.0.1-macos-arm64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
-| Intel Mac | `live-helper-0.0.1-macos-x64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
+| Windows x64 | `live-helper-0.0.1-windows-x64.exe`<br>`live-helper-0.0.1-windows-x64.msi` | `%ProgramData%\TTSWorkbench` |
+| Apple silicon Mac | `live-helper-0.0.1-macos-arm64.zip`<br>`live-helper-0.0.1-macos-arm64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
+| Intel Mac | `live-helper-0.0.1-macos-x64.zip`<br>`live-helper-0.0.1-macos-x64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
 | Ubuntu x64 | `live-helper_0.0.1_amd64.deb` | `/var/lib/tts-workbench` |
-| Linux x64, per user | `live-helper-0.0.1-linux-x64.tar.gz` | `~/.local/share/tts-workbench` |
+| Linux x64, per user | `live-helper-0.0.1-linux-x64.run`<br>`live-helper-0.0.1-linux-x64.tar.gz` | `~/.local/share/tts-workbench` |
 
 System services on Windows and Ubuntu start at boot. Per-user services on macOS and Linux start at login. Back up `data/` and `.env` in the state directory before upgrading. After configuration changes, restart the service with the corresponding command.
 
@@ -110,7 +112,7 @@ System services on Windows and Ubuntu start at boot. Per-user services on macOS 
 
 ## First start and configuration
 
-The installer bundles the server and uv. On first start, uv sets up Python 3.10 and isolated environments. The installer downloads FFmpeg, [Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) and [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS) and verifies pinned source archives and models. Stay online and leave space for dependencies, caches and audio. The default voices use a public reference clip and base weights. Releases contain no personal recordings, private training data or fine-tuned weights. Check the upstream terms for your use case.
+The installer bundles the Rust service and a platform-specific `live-helper-runtime` (`.exe` on Windows). This executable embeds CPython 3.10 and the speech worker. Default setup and inference need no system Python, uv, pip or compiler. First start still downloads prebuilt dependencies, engine code, FFmpeg, [Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) and [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS) and verifies pinned source archives and models. Stay online and leave space for dependencies, caches and audio. The default voices use a public reference clip and base weights. Releases contain no personal recordings, private training data or fine-tuned weights. Check the upstream terms for your use case.
 
 Model warm-up can take several minutes on CPU. If setup fails, check the network, free disk space and `runtime/install.log` in the state directory, then click **Retry installation**.
 
@@ -180,7 +182,14 @@ Set `TTS_WB_WETEXT_OFFLINE=1` in the local .env to restrict the optional CosyVoi
 
 ## Development and releases
 
-With Rust and FFmpeg installed, run `cargo run --release --locked`. This source checkout uses the current directory or `TTS_WB_HOME` for data. It respects existing engine paths in `.env`. To provision the two default engines from source, install uv and run `cargo run --release --locked -- --managed`. Use `--lan` only on trusted networks or pass `--host IP --port PORT`.
+With Rust and FFmpeg installed, run `cargo run --release --locked`. This source checkout uses the current directory or `TTS_WB_HOME` for data. It respects existing engine paths in `.env`. Developers and optional external adapters can use separate Python environments. To run managed mode from source, install uv as a build tool and build the matching runtime on the target OS using the commands below. Use `--lan` only on trusted networks or pass `--host IP --port PORT`.
+
+The example uses `linux-x64`. For another platform, substitute `windows-x64`, `macos-arm64` or `macos-x64`. The first managed start downloads models.
+
+```sh
+uv run --no-config --no-project --managed-python --python 3.10 --with-requirements packaging/runtime-tools.txt -- python packaging/build_runtime.py --target linux-x64
+cargo run --release --locked -- --managed
+```
 
 ```sh
 node --test tests/i18n.test.cjs
@@ -195,4 +204,4 @@ python -m unittest discover -s tests -v
 python tests/smoke.py
 ```
 
-In GitHub Actions, select **Test**, **Build and verify installers**, or [Release Live Helper](.github/workflows/release-all.yml) and click **Run workflow**. Pushes and pull requests do not start workflows. For a release, select `main`. The workflow builds and checks all five packages before publishing them with SHA256SUMS. Numeric versions have no `v` prefix. The default is a patch bump. Apply either `release:minor` or `release:major` to the merged pull request matching the selected commit to change the bump. CI uses simulated inference and tests real HTTP, FFmpeg, engine imports and installed services.
+In GitHub Actions, select **Test**, **Build and verify installers**, or [Release Live Helper](.github/workflows/release-all.yml) and click **Run workflow**. Pushes and pull requests do not start workflows. For a release, select `main`. The workflow builds and checks all nine packages across four targets before publishing them with SHA256SUMS. Numeric versions have no `v` prefix. The default is a patch bump. Apply either `release:minor` or `release:major` to the merged pull request matching the selected commit to change the bump. CI uses simulated inference and tests real HTTP, FFmpeg, engine imports and installed services.

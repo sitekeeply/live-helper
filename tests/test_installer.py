@@ -64,6 +64,50 @@ class Download(unittest.TestCase):
             install.unpack(archive, self.root / "assets")
         self.assertFalse((self.root / "bad").exists())
 
+    def test_wheel_layout_and_unsafe_paths(self):
+        archive = self.root / "sample.whl"
+        target = self.root / "libs"
+        with zipfile.ZipFile(archive, "w") as wheel:
+            wheel.writestr("demo.data/platlib/module.py", "OK")
+            wheel.writestr("demo.data/scripts/python", "skip")
+            wheel.writestr("nested/data.txt", "hello")
+        install.extract_wheel(archive, target)
+        self.assertEqual((target / "module.py").read_text(), "OK")
+        self.assertEqual((target / "nested/data.txt").read_text(), "hello")
+        self.assertFalse(list(target.rglob("python")))
+        for name in ("../bad", "a/../../bad", r"..\bad", "C:/bad", "/bad"):
+            with zipfile.ZipFile(archive, "w") as wheel:
+                wheel.writestr(name, "bad")
+            with self.assertRaises(ValueError):
+                install.extract_wheel(archive, target)
+        self.assertFalse((self.root / "bad").exists())
+
+    def test_offline_packages_retry_reuse_and_atomic_activation(self):
+        archive = self.root / "sample.whl"
+        with zipfile.ZipFile(archive, "w") as wheel:
+            wheel.writestr("torch/__init__.py", "OK")
+            wheel.writestr("imageio_ffmpeg/binaries/ffmpeg-test", b"sample")
+        item = {"name": archive.name, "sha256": install.digest(archive)}
+        plans = {kind: {"cpu": [item]} for kind in ("cosy", "gpt")}
+        with (
+            patch.dict(install.os.environ, TTS_WB_DEVICE="cpu"),
+            patch.object(install, "HERE", self.root),
+            patch.object(install, "plans", return_value=plans),
+            patch.object(install, "report"),
+            patch.object(install, "urlopen", side_effect=AssertionError("Unexpected network")),
+        ):
+            install.install_packages(self.root)
+            previous = (self.root / "packages/active.json").read_bytes()
+            for kind in plans:
+                site = install.package_dir(self.root, kind)
+                self.assertTrue((site / "torch/__init__.py").is_file())
+            with patch.object(install, "extract_wheel", side_effect=AssertionError("Unexpected reinstall")):
+                install.install_packages(self.root)
+            plans["gpt"]["cpu"] = [dict(item, sha256="0" * 64)]
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                install.install_packages(self.root)
+            self.assertEqual(previous, (self.root / "packages/active.json").read_bytes())
+
     def test_defaults_include_both_engines_and_matching_weights(self):
         models = json.loads((install.HERE / "models.json").read_text(encoding="utf-8"))
         self.assertEqual(len(models), 2)
@@ -89,7 +133,9 @@ class Download(unittest.TestCase):
         for name in ("README.md", "README.zh-CN.md"):
             contents = (self.root / name).read_text(encoding="utf-8")
             self.assertIn("](env.example)", contents)
-            self.assertIn("](system_voice.py)", contents)
+            self.assertIn("github.com/sitekeeply/live-helper/blob/main/examples/system_voice.py)", contents)
+            self.assertTrue((self.root / "LICENSE").is_file())
+            self.assertFalse(list(self.root.glob("*.py")))
             self.assertIn("https://github.com/sitekeeply/live-helper/releases/latest", contents)
             self.assertIn("https://github.com/sitekeeply/live-helper/blob/main/.github/", contents)
             for target in ("docs/model-access.md#", "docs/obs.md#", "src/models/assistant-system.txt"):
@@ -111,7 +157,7 @@ class Download(unittest.TestCase):
     def test_windows_service_and_release_assets(self):
         stage = self.root / "stage"
         stage.mkdir()
-        for binary in ("uv.exe", "tts-workbench.exe"):
+        for binary in ("live-helper-runtime.exe", "tts-workbench.exe"):
             (stage / binary).touch()
         source = self.root / "installer.wxs"
         make_source(stage, "1.2.3", source)
@@ -123,4 +169,7 @@ class Download(unittest.TestCase):
         self.assertEqual(service.get("Account"), r"NT AUTHORITY\LocalService")
         self.assertEqual(document.find(f".//{{{NS}}}MajorUpgrade").get("AllowSameVersionUpgrades"), "yes")
         self.assertIsNone(document.find(f".//{{{NS}}}Shortcut"))
-        self.assertEqual(len(set(assets("1.2.3"))), 5)
+        names = set(assets("1.2.3"))
+        self.assertEqual(len(names), 9)
+        for suffix in ("windows-x64.exe", "linux-x64.run", "macos-x64.zip", "macos-arm64.zip"):
+            self.assertIn("live-helper-1.2.3-" + suffix, names)

@@ -84,9 +84,11 @@ cargo run --locked --example room_check -- "$ROOM_ID"
 
 ### Windows x64 安装包
 
-从[最新发布页](https://github.com/sitekeeply/live-helper/releases/latest)下载 `.msi` 安装包，双击安装。
+从[最新发布页](https://github.com/sitekeeply/live-helper/releases/latest)下载 `windows-x64.exe`，双击并确认系统授权。也可以直接使用同版本的 `.msi`。两种方式安装同一个 Windows 服务。
 
 ### macOS（苹果芯片和 Intel）
+
+在发布页按芯片选择 `macos-arm64.zip` 或 `macos-x64.zip`，解压后双击 `Install Live Helper.app`。应用只做了本地签名，未经过 Apple 公证，系统可能提示无法验证开发者。也可以使用 Homebrew。
 
 ```sh
 brew tap sitekeeply/tap
@@ -107,15 +109,15 @@ sudo apt install ./live-helper_*_amd64.deb
 <details>
 <summary>其他 Linux 安装方式、数据目录与服务管理</summary>
 
-Linux x64 也可以只为当前用户安装。下载 `linux-x64.tar.gz` 压缩包，解压后在包内运行 `./install.sh`。需要 glibc 2.35 或更新版本和 systemd 用户会话。每台主机选择一种安装方式即可。
+Linux x64 也可以只为当前用户安装。下载 `linux-x64.run`，执行 `chmod +x live-helper-*-linux-x64.run` 后运行该文件。也可解压 `linux-x64.tar.gz` 运行包内的 `./install.sh`。需要 glibc 2.35 或更新版本和 systemd 用户会话。每台主机选择一种安装方式即可。
 
 | 平台 | 发布包示例（0.0.1） | 数据目录 |
 | --- | --- | --- |
-| Windows x64 | `live-helper-0.0.1-windows-x64.msi` | `%ProgramData%\TTSWorkbench` |
-| 苹果芯片的 Mac | `live-helper-0.0.1-macos-arm64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
-| 英特尔芯片的 Mac | `live-helper-0.0.1-macos-x64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
+| Windows x64 | `live-helper-0.0.1-windows-x64.exe`<br>`live-helper-0.0.1-windows-x64.msi` | `%ProgramData%\TTSWorkbench` |
+| 苹果芯片的 Mac | `live-helper-0.0.1-macos-arm64.zip`<br>`live-helper-0.0.1-macos-arm64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
+| 英特尔芯片的 Mac | `live-helper-0.0.1-macos-x64.zip`<br>`live-helper-0.0.1-macos-x64.tar.gz` | `~/Library/Application Support/TTS Workbench` |
 | Ubuntu x64 | `live-helper_0.0.1_amd64.deb` | `/var/lib/tts-workbench` |
-| Linux x64 当前用户 | `live-helper-0.0.1-linux-x64.tar.gz` | `~/.local/share/tts-workbench` |
+| Linux x64 当前用户 | `live-helper-0.0.1-linux-x64.run`<br>`live-helper-0.0.1-linux-x64.tar.gz` | `~/.local/share/tts-workbench` |
 
 Windows 和 Ubuntu 的系统服务开机启动。macOS 和 Linux 用户服务登录后启动。升级前请备份数据目录中的 `data/` 和 `.env`。修改配置后，用对应命令重启服务。
 
@@ -128,7 +130,7 @@ Windows 和 Ubuntu 的系统服务开机启动。macOS 和 Linux 用户服务登
 
 ## 首次启动与配置
 
-安装包包含服务程序和 uv。首次启动会联网安装 Python 3.10、FFmpeg、独立的依赖环境、[Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) 和 [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS)，并校验固定版本的源码包和模型文件。请为依赖、缓存和音频留出空间。默认音色使用公开样音和基础权重，发布包不含个人录音、私有训练数据或微调权重。请遵守上游项目和模型的使用条款。
+安装包带有 Rust 服务和按平台打包的 `live-helper-runtime`（Windows 上为 `.exe`）。后者内置 CPython 3.10 运行时和语音工作进程，默认安装与推理无需系统 Python、uv、pip 或编译器。首次启动仍需联网下载已经编译好的依赖、引擎代码、FFmpeg、[Fun-CosyVoice3-0.5B](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512) 和 [GPT-SoVITS v2ProPlus](https://huggingface.co/lj1995/GPT-SoVITS)，并校验固定版本的源码包和模型文件。请为依赖、缓存和音频留出空间。默认音色使用公开样音和基础权重，发布包不含个人录音、私有训练数据或微调权重。请遵守上游项目和模型的使用条款。
 
 使用处理器推理时，首次加载和预热模型可能还需几分钟。如果安装失败，请检查网络、磁盘空间和数据目录中的 `runtime/install.log`，再点击「重试安装」。
 
@@ -198,7 +200,14 @@ Invoke-WebRequest -Uri $env:TTS_URL -Method Post -ContentType "application/json"
 
 ## 开发与发版
 
-安装 Rust 和 FFmpeg 后，运行 `cargo run --release --locked`。源码模式默认读取当前目录的 `.env` 和已有引擎配置，可通过 `TTS_WB_HOME` 指定 `data/` 的父目录。如需自动安装两个默认引擎，先安装 uv，再运行 `cargo run --release --locked -- --managed`。仅在可信网络使用 `--lan`，也可传入 `--host IP --port PORT`。
+安装 Rust 和 FFmpeg 后，运行 `cargo run --release --locked`。源码模式默认读取当前目录的 `.env` 和已有引擎配置，可通过 `TTS_WB_HOME` 指定 `data/` 的父目录。源码开发和自选外部适配器可使用独立的 Python 环境。如需从源码运行托管模式，先在目标平台安装构建工具 uv，按下方命令生成配套运行时。仅在可信网络使用 `--lan`，也可传入 `--host IP --port PORT`。
+
+以下示例使用 `linux-x64`。其他平台将目标替换为 `windows-x64`、`macos-arm64` 或 `macos-x64`。首次托管启动会下载模型。
+
+```sh
+uv run --no-config --no-project --managed-python --python 3.10 --with-requirements packaging/runtime-tools.txt -- python packaging/build_runtime.py --target linux-x64
+cargo run --release --locked -- --managed
+```
 
 ```sh
 node --test tests/i18n.test.cjs
@@ -213,4 +222,4 @@ python -m unittest discover -s tests -v
 python tests/smoke.py
 ```
 
-在 GitHub 的「操作」页面选择工作流并手动运行。测试、安装包构建和[正式发布](.github/workflows/release-all.yml)可分别启动。推送代码或合并拉取请求不会自动运行。正式发布时选择 `main`，工作流会构建并验证五个安装包，再发布安装包和校验文件。版本号不带 `v` 前缀，默认递增补丁版本。当前提交对应的已合并拉取请求可通过 `release:minor` 或 `release:major` 指定版本增幅，不能同时使用两个标签。
+在 GitHub 的「操作」页面选择工作流并手动运行。测试、安装包构建和[正式发布](.github/workflows/release-all.yml)可分别启动。推送代码或合并拉取请求不会自动运行。正式发布时选择 `main`，工作流会构建并验证四个平台的九个安装包，再发布安装包和校验文件。版本号不带 `v` 前缀，默认递增补丁版本。当前提交对应的已合并拉取请求可通过 `release:minor` 或 `release:major` 指定版本增幅，不能同时使用两个标签。

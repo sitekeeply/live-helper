@@ -76,14 +76,25 @@ def service_directory():
                 time.sleep(.1)
 
 
-def run_test():
+def run_test(prepare_runtime=None):
     with service_directory() as td:
         root=Path(td);env=os.environ.copy();env.update(stub_engines(root));env["TTS_WB_HOME"]=td
+        options = ["--lan"]
+        if prepare_runtime is not None:
+            # Use the release binaries and actual packaged dependencies, with tiny
+            # deterministic inference fixtures instead of downloading model weights.
+            runtime = root / "runtime"
+            prepare_runtime(runtime)
+            env.pop("COSYVOICE_PYTHON")
+            env.pop("GPT_SOVITS_PYTHON")
+            env.update(TTS_WB_INSTALL_ENGINES="0", TTS_WB_DEVICE="cpu", PATH=str(runtime / "bin"),
+                       FFMPEG=str(runtime / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")))
+            options = ["--managed", "--host", "127.0.0.1"]
         env["TTS_WB_ALLOWED_HOST"]="voice.example.com, TTS.example.com"
         put(root/"trusted","other.ckpt");put(root/"trusted","other.pth")
         def start():
             with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-            proc=subprocess.Popen([str(BIN),"--lan","--port",str(port)],env=env,cwd=root,stdout=subprocess.DEVNULL)
+            proc=subprocess.Popen([str(BIN),*options,"--port",str(port)],env=env,cwd=root,stdout=subprocess.DEVNULL)
             return proc,"http://127.0.0.1:"+str(port)
         p,base=start()
         def req(path,body=None,method=None,headers=None,code=200,raw=False):

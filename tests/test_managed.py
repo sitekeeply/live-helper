@@ -18,7 +18,7 @@ class ManagedService(unittest.TestCase):
         with service_directory() as td:
             root = Path(td)
             binary = Path(shutil.copy(BIN, root))
-            # An isolated binary without bundled uv simulates an incomplete package.
+            # An isolated binary without the packaged engine runtime simulates an incomplete package.
             env = {k: v for k, v in os.environ.items() if not k.startswith(("TTS_WB_", "GPT_", "COSYVOICE_"))}
             env.update(PATH=td, TTS_WB_HOME=td)
             with socket.socket() as sock:

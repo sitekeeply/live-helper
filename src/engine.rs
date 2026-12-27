@@ -39,15 +39,18 @@ struct Adapter {
     command: Vec<String>,
     #[serde(default)]
     requires_reference: bool,
+    #[serde(skip)]
+    runtime: Option<crate::managed::Runtime>,
 }
 
 impl Adapter {
-    fn builtin(id: &str, name: &str) -> Self {
+    fn builtin(id: &str, name: &str, runtime: Option<&crate::managed::Runtime>) -> Self {
         Self {
             id: id.into(),
             name: name.into(),
             command: vec![],
             requires_reference: true,
+            runtime: runtime.cloned(),
         }
     }
     fn command(&self) -> Command {
@@ -60,9 +63,15 @@ impl Adapter {
             "COSYVOICE_PYTHON"
         } else {
             "GPT_SOVITS_PYTHON"
-        })
-        .unwrap_or_else(|| "python".into());
-        let mut c = Command::new(bin);
+        });
+        // Keep explicit, administrator-managed interpreters and source mode.
+        // Installed builds use the frozen worker even if Python is on PATH.
+        if let (None, Some(runtime)) = (&bin, &self.runtime) {
+            let mut c = Command::new(&runtime.program);
+            c.args(["worker", &self.id]).arg(&runtime.root);
+            return c;
+        }
+        let mut c = Command::new(bin.unwrap_or_else(|| "python".into()));
         c.args(["-u", "-c", BRIDGE, &self.id])
             .env("HF_HUB_OFFLINE", "1")
             .env("TRANSFORMERS_OFFLINE", "1");
@@ -70,10 +79,10 @@ impl Adapter {
     }
 }
 
-pub fn registry() -> Result<Vec<Engine>> {
+pub fn registry(runtime: Option<&crate::managed::Runtime>) -> Result<Vec<Engine>> {
     let mut adapters = vec![
-        Adapter::builtin("cosyvoice", "CosyVoice"),
-        Adapter::builtin("gpt-sovits", "GPT-SoVITS"),
+        Adapter::builtin("cosyvoice", "CosyVoice", runtime),
+        Adapter::builtin("gpt-sovits", "GPT-SoVITS", runtime),
     ];
     if let Some(file) = env_path("TTS_WB_ENGINES") {
         let config = std::fs::read(file).context("cannot read TTS_WB_ENGINES")?;
@@ -157,6 +166,7 @@ impl Engine {
             name: "Offline fixture".into(),
             command,
             requires_reference: false,
+            runtime: None,
         })
     }
     fn new(adapter: Adapter) -> Self {

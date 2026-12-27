@@ -35,14 +35,14 @@ else
     systemctl --user stop tts-workbench.service
   fi
 fi
-for file in tts-workbench uv uv-LICENSE-APACHE.txt uv-LICENSE-MIT.txt; do
+for file in tts-workbench live-helper-runtime; do
   cp "$file" "$bin/$file.new"
   mv -f "$bin/$file.new" "$bin/$file"
 done
-for file in env.example README.md README.zh-CN.md system_voice.py; do
+for file in env.example README.md README.zh-CN.md LICENSE; do
   cp "$file" "$state/$file"
 done
-chmod 700 "$bin/tts-workbench" "$bin/uv"
+chmod 700 "$bin/tts-workbench" "$bin/live-helper-runtime"
 if [ "$platform" = Darwin ]; then
   plutil -create xml1 "$plist.new"
   plutil -insert Label -string "$label" "$plist.new"

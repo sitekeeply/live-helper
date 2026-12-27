@@ -663,7 +663,7 @@ fn run(
                 return Ok(());
             }
             "--help" | "-h" => {
-                println!("tts-workbench [--managed] [--lan | --host IP] [--port PORT]\n  --managed  Provision the bundled engines on first start (requires uv)");
+                println!("tts-workbench [--managed] [--lan | --host IP] [--port PORT]\n  --managed  Provision the bundled engines on first start (uses the bundled live-helper-runtime)");
                 return Ok(());
             }
             _ => anyhow::bail!("unknown option; try --help"),
@@ -696,10 +696,10 @@ async fn serve(
     let a = Arc::new(Inner {
         models: models::Models::open(&paths.data),
         collector: collection::Collector::default(),
+        engines: engine::registry(setup.runtime.as_ref())?,
         setup,
         paths,
         db: Mutex::new(db),
-        engines: engine::registry()?,
         gen: Arc::new(Semaphore::new(1)),
         uploads: Arc::new(Semaphore::new(2)),
         compute: AsyncMutex::new(()),

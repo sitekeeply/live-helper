@@ -111,9 +111,10 @@ elif mode == "publish":
             marker
             + f"\n\n[Installation guide](https://github.com/{repo}/blob/{ver}/README.md) · "
             + f"[Chinese guide](https://github.com/{repo}/blob/{ver}/README.zh-CN.md)\n\n"
-            + "Install the MSI on Windows, the DEB on Ubuntu, or extract the archive and run "
-            + "`Install.command` (macOS) or `./install.sh` (Linux). Open http://127.0.0.1:7860. "
-            + "Both speech engines are installed in the background on first start.",
+            + "Run the .exe on Windows, open Install Live Helper.app from the .zip on macOS, "
+            + "or install the .deb on Ubuntu. For Linux per-user setup, make the .run executable and run it. "
+            + "Open http://127.0.0.1:7860. No system Python or uv is required. "
+            + "First start downloads the engine libraries and model data in the background.",
             "--title",
             repo.split("/")[-1] + " " + ver,
         )

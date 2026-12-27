@@ -15,6 +15,8 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    HERE = HERE / "assets"
 SOURCES = [
     (
         "CosyVoice",
@@ -223,53 +225,106 @@ def install_models(root):
             fetch(source, root / model["directory"] / name, sha, size, fallback)
 
 
-def install_packages(root, uv):
+def plans():
+    return json.loads((HERE / "wheels.json").read_text(encoding="utf-8"))
+
+
+def extract_wheel(archive, destination):
+    """Install libraries and data, never console scripts or build backends."""
+    with zipfile.ZipFile(archive) as package:
+        for member in package.infolist():
+            if member.is_dir():
+                continue
+            name = member.filename
+            rel = PurePosixPath(name)
+            if (rel.is_absolute() or ".." in rel.parts or "\\" in name or ":" in name
+                    or not rel.parts or (member.external_attr >> 16) & 0o170000 == 0o120000):
+                raise ValueError(f"Unsafe wheel entry: {name}")
+            parts = rel.parts
+            if parts[0].endswith(".data") and len(parts) >= 3:
+                # Python wheel layout, with a single private prefix per engine.
+                if parts[1] not in ("platlib", "purelib", "data"):
+                    continue
+                parts = parts[2:]
+            path = destination.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with package.open(member) as src, path.open("wb") as dst:
+                shutil.copyfileobj(src, dst, MB)
+            if member.external_attr >> 16 & 0o111:
+                path.chmod(0o700)
+
+
+def wheel_file(item, cache):
+    checksum = item["sha256"]
+    if "url" in item:
+        return fetch(item["url"], cache / (checksum + ".whl"), checksum, item.get("size"))
+    wheel = HERE / item["name"]
+    if digest(wheel) != checksum:
+        raise ValueError(f"Bundled dependency is damaged: {wheel.name}")
+    return wheel
+
+
+def package_dir(root, name):
+    package_root = root / "packages"
+    index = json.loads((package_root / "active.json").read_text(encoding="utf-8"))
+    key = index[name]
+    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError("Invalid runtime revision")
+    path = package_root / name / key
+    if not (path / ".ready").is_file():
+        raise ValueError(f"Incomplete {name} runtime")
+    return path
+
+
+def package_files_present(target, name):
+    if not (target / "torch/__init__.py").is_file():
+        return False
+    return name != "cosy" or any((target / "imageio_ffmpeg/binaries").glob("ffmpeg-*"))
+
+
+def install_packages(root):
     device = os.environ.get("TTS_WB_DEVICE", "auto")
-    cuda = device.startswith("cuda") or (
+    cuda = sys.platform != "darwin" and (device.startswith("cuda") or (
         device == "auto"
         and shutil.which("nvidia-smi")
         and subprocess.run(["nvidia-smi", "-L"], capture_output=True).returncode == 0
-    )
-    for name, label, backend in [("cosy", "Fun-CosyVoice3", "cu121"), ("gpt", "GPT-SoVITS", "cu124")]:
-        report(f"正在安装 {label} 的 Python 依赖")
-        env = root / name
-        python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        if not python.is_file():
-            subprocess.run([uv, "venv", "--allow-existing", "--python", sys.executable, env], check=True)
-        command = [
-            uv,
-            "pip",
-            "install",
-            "--python",
-            python,
-            "-b",
-            HERE / "build.txt",
-            "-r",
-            HERE / f"{name}.txt",
-        ]
-        if sys.platform != "darwin":
-            command.extend(["--torch-backend", backend if cuda else "cpu"])
-        subprocess.run(command, check=True)
+    ))
+    variant = "cuda" if cuda else "cpu"
+    locks = plans()
+    active = {}
+    for name, label in (("cosy", "Fun-CosyVoice3"), ("gpt", "GPT-SoVITS")):
+        items = locks[name][variant]
+        key = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()
+        target = root / "packages" / name / key
+        active[name] = key
+        if not (target / ".ready").is_file() or not package_files_present(target, name):
+            target.mkdir(parents=True, exist_ok=True)
+            for index, item in enumerate(items, 1):
+                report(f"正在准备 {label} 依赖（{index}/{len(items)}）")
+                extract_wheel(wheel_file(item, root / "cache/wheels"), target)
+            if not package_files_present(target, name):
+                raise ValueError(f"Incomplete {name} libraries for this platform")
+            (target / ".ready").write_text(key, encoding="ascii")
         if name == "cosy":
-            path = subprocess.check_output(
-                [python, "-c", "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"], text=True
-            ).strip()
-            (root / "bin").mkdir(exist_ok=True)
-            shutil.copy(path, root / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+            # imageio-ffmpeg's wheels contain a native binary for this platform.
+            binary, = (target / "imageio_ffmpeg/binaries").glob("ffmpeg-*")
+            dest = root / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            dest.parent.mkdir(exist_ok=True)
+            if not dest.is_file() or digest(dest) != digest(binary):
+                temp = dest.with_suffix(".new")
+                shutil.copyfile(binary, temp)
+                temp.chmod(0o700)
+                temp.replace(dest)
+    pending = root / "packages/active.new"
+    pending.write_text(json.dumps(active), encoding="utf-8")
+    pending.replace(root / "packages/active.json")
 
 
-def main(uv, root):
-    os.environ.setdefault("UV_HTTP_TIMEOUT", "180")
-    os.environ["UV_NO_CONFIG"] = "1"
-    os.environ["PYTHONNOUSERSITE"] = "1"
+def main(root):
     report("正在安装 Fun-CosyVoice3 和 GPT-SoVITS v2ProPlus")
     install_sources(root)
-    install_packages(root, uv)
+    install_packages(root)
     report("正在安装中文读音和语言识别资源")
     install_language_data(root)
     install_models(root)
     report("模型安装完成，正在准备语音引擎")
-
-
-if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]))

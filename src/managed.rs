@@ -20,16 +20,35 @@ use tokio::{
 };
 
 const MODELS: &str = include_str!("../packaging/runtime/models.json");
-const INSTALLER: [(&str, &str); 5] = [
-    (
-        "install.py",
-        include_str!("../packaging/runtime/install.py"),
-    ),
-    ("models.json", MODELS),
-    ("cosy.txt", include_str!("../packaging/runtime/cosy.txt")),
-    ("gpt.txt", include_str!("../packaging/runtime/gpt.txt")),
-    ("build.txt", include_str!("../packaging/runtime/build.txt")),
-];
+
+// One frozen executable per target, beside the Rust service. Managed installs
+// never look for a Python launcher or a package manager on PATH.
+#[derive(Clone)]
+pub(crate) struct Runtime {
+    pub program: PathBuf,
+    pub root: PathBuf,
+}
+
+fn packages_present(root: &Path) -> bool {
+    let packages = root.join("packages");
+    let Some(active) = fs::read(packages.join("active.json"))
+        .ok()
+        .and_then(|data| {
+            serde_json::from_slice::<std::collections::HashMap<String, String>>(&data).ok()
+        })
+    else {
+        return false;
+    };
+    ["cosy", "gpt"].iter().all(|name| {
+        active.get(*name).is_some_and(|key| {
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return false;
+            }
+            let site = packages.join(name).join(key);
+            site.join(".ready").is_file() && site.join("torch/__init__.py").is_file()
+        })
+    })
+}
 
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -38,7 +57,7 @@ pub struct Progress {
 }
 
 pub struct Setup {
-    root: PathBuf,
+    pub(crate) runtime: Option<Runtime>,
     revision: String,
     progress: Mutex<Option<Progress>>,
 }
@@ -47,14 +66,6 @@ fn default(key: &str, value: impl AsRef<std::ffi::OsStr>) {
     if env_path(key).is_none() {
         env::set_var(key, value);
     }
-}
-
-fn python(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) {
-        "Scripts/python.exe"
-    } else {
-        "bin/python"
-    })
 }
 
 // Fast check at startup. Content hashes are verified when files are installed.
@@ -79,11 +90,23 @@ impl Setup {
         let home = env_path("TTS_WB_HOME").unwrap_or(env::current_dir()?);
         let root = env::current_dir()?.join(home).join("runtime");
         let mut setup = Setup {
-            root: root.clone(),
+            runtime: None,
             revision: String::new(),
             progress: Mutex::new(None),
         };
-        if !managed || env::var("TTS_WB_INSTALL_ENGINES").as_deref() == Ok("0") {
+        if !managed {
+            return Ok(setup);
+        }
+        let program = env::current_exe()?.with_file_name(if cfg!(windows) {
+            "live-helper-runtime.exe"
+        } else {
+            "live-helper-runtime"
+        });
+        setup.runtime = Some(Runtime {
+            program: program.clone(),
+            root: root.clone(),
+        });
+        if env::var("TTS_WB_INSTALL_ENGINES").as_deref() == Ok("0") {
             return Ok(setup);
         }
 
@@ -97,9 +120,7 @@ impl Setup {
             "ffmpeg"
         });
         default("COSYVOICE_DIR", &cosy);
-        default("COSYVOICE_PYTHON", python(&root.join("cosy")));
         default("GPT_SOVITS_DIR", &gpt);
-        default("GPT_SOVITS_PYTHON", python(&root.join("gpt")));
         default("GPT_T2S_WEIGHTS", models.join("s1v3.ckpt"));
         default("GPT_VITS_WEIGHTS", models.join("v2Pro/s2Gv2ProPlus.pth"));
         default("TTS_WB_COSY_REF", &reference);
@@ -112,8 +133,9 @@ impl Setup {
         default("NLTK_DATA", root.join("nltk_data"));
 
         let mut hash = Sha256::new();
-        for (_, contents) in INSTALLER {
-            hash.update(contents);
+        hash.update(MODELS);
+        if let Ok(mut executable) = fs::File::open(&program) {
+            std::io::copy(&mut executable, &mut hash)?;
         }
         hash.update(env::var("TTS_WB_DEVICE")?);
         setup.revision = format!("{:x}", hash.finalize());
@@ -121,12 +143,12 @@ impl Setup {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<String>(&bytes).ok());
         if installed.as_ref() != Some(&setup.revision)
+            || !program.is_file()
+            || !packages_present(&root)
             || !models_present(&root)?
             || ![
                 ffmpeg,
                 reference,
-                python(&root.join("cosy")),
-                python(&root.join("gpt")),
                 models.join("fast_langdetect/lid.176.bin"),
                 gpt.join("GPT_SoVITS/text/G2PWModel/g2pW.onnx"),
                 gpt.join("GPT_SoVITS/TTS_infer_pack/TTS.py"),
@@ -172,7 +194,10 @@ impl Setup {
         }
         tokio::spawn(async move {
             let setup = &a.setup;
-            match setup.install().await {
+            let Some(runtime) = &setup.runtime else {
+                return;
+            };
+            match setup.install(runtime).await {
                 Ok(()) => {
                     *setup.progress.lock().unwrap() = None;
                     schedule_warm(a);
@@ -181,7 +206,7 @@ impl Setup {
                     if let Ok(mut log) = fs::OpenOptions::new()
                         .create(true)
                         .append(true)
-                        .open(setup.root.join("install.log"))
+                        .open(runtime.root.join("install.log"))
                     {
                         let _ = writeln!(log, "{err:#}");
                     }
@@ -194,38 +219,13 @@ impl Setup {
         });
     }
 
-    async fn install(&self) -> Result<()> {
-        let root = &self.root;
+    async fn install(&self, runtime: &Runtime) -> Result<()> {
+        let root = &runtime.root;
         fs::create_dir_all(root)?;
-        let tmp = tempfile::tempdir_in(root)?;
-        for (name, contents) in INSTALLER {
-            fs::write(tmp.path().join(name), contents)?;
-        }
-        let bundled =
-            env::current_exe()?.with_file_name(if cfg!(windows) { "uv.exe" } else { "uv" });
-        let uv = if bundled.is_file() {
-            bundled
-        } else {
-            "uv".into()
-        };
         let log = fs::File::create(root.join("install.log"))?;
-        let mut installer = Command::new(&uv)
-            .args([
-                "run",
-                "--no-config",
-                "--no-project",
-                "--managed-python",
-                "--python",
-                "3.10",
-                "--",
-            ])
-            .arg("python")
-            .arg("-u")
-            .arg(tmp.path().join("install.py"))
-            .arg(&uv)
+        let mut installer = Command::new(&runtime.program)
+            .arg("install")
             .arg(root)
-            .env("UV_CACHE_DIR", root.join("cache"))
-            .env("UV_PYTHON_INSTALL_DIR", root.join("python"))
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::null())
@@ -233,7 +233,7 @@ impl Setup {
             .stderr(log)
             .kill_on_drop(true)
             .spawn()
-            .context("could not start the bundled uv installer")?;
+            .context("could not start the bundled live-helper-runtime executable")?;
         let mut lines =
             BufReader::new(installer.stdout.take().context("installer output")?).lines();
         while let Some(line) = lines.next_line().await? {
