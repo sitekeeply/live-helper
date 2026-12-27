@@ -8,6 +8,10 @@ const locale = preferredLanguage(navigator);
 document.documentElement.lang = locale;
 
 const english = {
+  'Live Helper · 直播控制台': 'Live Helper · Live console',
+  '控制台': 'Console',
+  '直播助理': 'Live assistant',
+  '音色控制台': 'Voice console',
   '音色工作台': 'Voice Workbench',
   '连接中': 'Connecting',
   '正在生成': 'Generating',

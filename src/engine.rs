@@ -150,6 +150,15 @@ pub struct Engine {
     warming: AtomicBool,
 }
 impl Engine {
+    #[cfg(all(test, unix))]
+    pub(crate) fn fixture(command: Vec<String>) -> Self {
+        Self::new(Adapter {
+            id: "fixture".into(),
+            name: "Offline fixture".into(),
+            command,
+            requires_reference: false,
+        })
+    }
     fn new(adapter: Adapter) -> Self {
         Self {
             adapter,

@@ -33,6 +33,17 @@ def init_cosy():
     os.chdir(root)
     import torch, torchaudio
     from cosyvoice.cli.cosyvoice import AutoModel
+    if os.environ.get("TTS_WB_WETEXT_OFFLINE") == "1":
+        # WeText calls ModelScope independently of HF_HUB_OFFLINE. Keep its
+        # optional frontend on the local cache, including on isolated LANs.
+        from functools import partial
+        try:
+            from wetext import wetext
+        except ImportError:
+            pass
+        else:
+            if hasattr(wetext, "snapshot_download"):
+                wetext.snapshot_download = partial(wetext.snapshot_download, local_files_only=True)
     cv = AutoModel(model_dir=str(weights))
 
 def init_gpt():

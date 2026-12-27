@@ -6,6 +6,62 @@ This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https:/
 
 Live Helper runs a local voice workbench in your browser. Record or upload a reference clip, save a voice, generate Chinese speech, and export a reusable TTS URL for each preset. The server stores your voices and WAV history on the machine that runs it.
 
+On the first visit, the console opens **Live assistant**. Scroll through actions below the pet. Frequency and weights, role, voice and the start button stay at the bottom of the sidebar. Pick a voice in **助理音色** independently of the audition voice in **Voice console**. Edit the default role 小满 in **角色设定** or choose **恢复默认**. Role edits apply on the next model turn. Interaction rules reside in a separate [system prompt](src/models/assistant-system.txt) shared by the three backends.
+
+Valid edits save automatically on the server. The data directory’s `live-settings.json` holds the room ID, role, voice choices, feedback preferences, pet prompt, background preview and tab selection. Reloading restores these choices. Consent, live events and running sessions stay out of this file. Pet actions, timing and stream layout are saved with the pet library. Model parameters are saved per provider and model. Use **保存并选用** to submit a key or select a provider.
+
+## Live collection
+
+Enter an authorized numeric room ID in **房间设置**. The server checks it after saving and again about 60 seconds after each check, even when no console is open. The dashboard shows status and a last reported online count when available. Clear the room ID to disable checks. A running collector reuses its existing page or adapter. A login requirement, challenge, refusal or rate limit suspends scheduled checks. Once access is restored, choose **检测状态** in room settings. A configured local event source takes precedence. Otherwise Rust checks room details over HTTPS. The optional headless browser can check the page when details are empty or the chat list needs verification. A check closes the browser without starting collection. A login prompt, verification challenge or refusal stops the check.
+
+Click **启动采集** to confirm the current session again and start receiving events. Browser mode observes newly displayed chat messages and explicit arrival notices only. The page may omit events. Viewer counts never generate arrivals. Closing the control panel leaves collection running. **停止采集** stops it. The latest 50 chats and 50 arrivals are held separately in server memory and cleared on stop or disconnection. Model checks run independently. Collection alone never starts the assistant.
+
+Guest access can expire during a stream. When the server detects a blocking sign-in prompt, it stops collection, clears pending messages and shows **需要登录** with the possible gap in coverage. Once access is available again, check the room and start manually.
+
+Each **互动记录** tab shows its latest 50 matching rows, newest first. **全部** combines arrivals, chats and assistant feedback. The other tabs keep separate windows, so a burst of arrivals never pushes messages out of **聊天**. Responses use the same four columns, a role-based name such as 小满助理 and distinct colors for speech, bubbles, gestures and walking. To diagnose gaps, [compare browser and server chat counts](docs/live-source.md#排查没有互动的情况). Scroll down to read older entries and return to the top to follow new ones. Choose **展开明细** to enlarge the table and press Esc to return. Both tabs fill the window. Long lists scroll within their own panels.
+
+After testing the selected model and starting collection, click **启动助理** below **助理音色**. Confirm the provider and permission to send new joins and chat messages. The assistant runs without a round limit until stopped, disconnected or interrupted by an error. New joins and chats trigger an early decision. During a quiet period with a healthy connection the assistant also thinks on a timer. Both triggers can incur charges even if the pet stays silent or the control panel is closed. Stopping the assistant keeps its feedback. Stopping collection cancels the assistant and clears the in-memory feed. The preview plays the same HLS media as OBS. Captions have their own space above or below the pet. The assistant never posts to chat. See [assistant feedback](docs/model-access.md#助理反馈).
+
+The main toolbar shows status and audience size. Open **房间设置** for the room ID and details. The **模型接入** and **OBS** indicators turn from gray to green for a tested, available model and a running encoder respectively. The OBS panel reports player activity separately.
+
+Use **行走** (walking), **动作** (gestures), **语音** (speech) and **气泡** (bubbles and speech captions) at start or at the bottom of the sidebar during a run. Speech requires a selected voice and explicit OBS output. Select speech alone for voice-only responses. The assistant can remain silent. Clear all four to pause new calls. Resuming skips interactions received during the pause.
+
+The sidebar plays the actual stream with audio. If the browser blocks audible autoplay, click **开声音**. Hover over or focus the speaker to adjust monitoring volume. The server remembers mute and volume for the console. Mute this preview when OBS also captures desktop audio. Choose **开启 OBS 视频流** when it is off. Expand it within the workspace and use Esc to restore the sidebar. Pausing affects this player only. **Clicking a sidebar action sends it to the live stream**, even without a collector or assistant. A newer click replaces the previous pose without interrupting speech or captions. For private tests use **动作设置 → 预览动作**.
+
+Use one **OBS Media Source**. Open **OBS** in the console from a trusted address reachable by the streaming PC. Choose a canvas (1920 × 1080 by default), drag the pet, resize from a corner, set **输出帧率** (5, 10, 12, 15, 20, 24, 25 or 30 fps, default 15). The canvas saves automatically. Changing resolution or frame rate restarts the encoder. Reactivate the source if playback stalls. Turn on **视频流** in the OBS panel. The switch saves immediately, independently of canvas changes, and survives service restarts. Copy the full URL ending in `/stream.m3u8`. In OBS, clear **Local File**, paste the URL into **Input** and apply a **Chroma Key** matching the selected green or blue background. The H.264 video has no alpha channel. The old browser source is retired.
+
+To [make the pet speak](docs/obs.md#手动发言), enable the stream, choose a saved voice under **助理音色**, type up to 120 characters below the event log and press Enter or **发言**. This sends speech to the live media stream even when collection, the assistant or automatic speech is off. The text stays out of the chat model, Douyin chat and audition history. Manual lines have no bubble. Once the encoder starts playback, the line appears under **助理** and **全部** with the label **手动**. You can cancel a waiting line or stop playback. OBS may still play buffered segments.
+
+Enable **输出助理反馈到 OBS** when starting the assistant. Switch saved voices at any time during that run. The next synthesis uses the new voice. Clearing the voice mutes speech until you choose a voice and check **语音** again. With no voice, the source shows actions and captions only. The control page can be closed. The Linux server runs sandboxed Chromium and FFmpeg to produce one H.264/AAC stream while the video switch is on. With no feedback the pet idles or roams with silent audio, even with no collector, assistant or player. Turning the switch off stops encoding. A playlist request alone cannot start it. Only speech actions request synthesis. Gestures and ordinary bubbles are silent. HLS buffers a few seconds, so use OBS to mute already downloaded audio immediately. See [OBS setup and troubleshooting](docs/obs.md).
+
+Open **OBS → 固定字幕** to add up to 12 [persistent text overlays](docs/obs.md#固定字幕). Select a line and click one of the eight animated previews below the canvas. Adjust the fill, gradient, outline, shadow and motion independently. **撤销样式** undoes a preset change while the editor is open. The line icons under **文字对齐** align text within its box. The rectangle icons under **字幕框位置** snap the box to the left, center or right of the canvas. You can also drag or resize the box. Valid edits save automatically and appear on the existing stream. Pet paths avoid the full area of each visible text box.
+
+To allow movement, enable **OBS → 行走范围** and drag the bounds or enter pixel coordinates. The area must contain the whole pet at its home position. **试走** previews the movement locally. The bounds save automatically. Select **自由行走** for idle walks with a 5–10 second rest between trips. This uses the full canvas if no area has been set. Roaming stays available while the assistant is off. When a session draws walking, the agent can choose a destination or stay quiet. The **行走** action sends the pet to another point inside the area. Enable **行走** and OBS output for assistant walks in the stream. Movement is off by default.
+
+In **宠物预览**, select **制作** to edit and copy a prompt for your own generation tool. Choose **导入** to import a ZIP containing `pet.json` and a transparent `sprites.png` atlas. Open **动作设置** to create and preview actions. Valid edits save automatically. Import or select a pet during a run without interrupting the stream. Stop the assistant to edit its action definitions. New packs should include both `idle` and a right-facing in-place `walk` cycle. Older packs can move using idle frames. The model receives permitted action names and IDs and, when enabled, a relative position inside the walking area. Artwork stays on the server. See the [pack format and example](docs/pet-pack.md).
+
+**频率与权重 → 进场即时响应** is on by default and can be switched while running. With gestures and OBS output enabled, the pet waves on a verified new join without waiting for the model. Arrivals within five seconds share one gesture. The usual model turn can add a short spoken welcome or a bubble, or remain silent. Turning the switch off leaves join delivery to the agent intact. Generated lines omit the pet's name. The log keeps the speaker label, and manual speech keeps the operator's text.
+
+Open **频率与权重** to set **行走几率** from 0 to 100. The server checks this percentage independently for each turn, including timed turns. The default is 50. With a walking area enabled, 100 allows movement on every turn and 0 disables the draw. Separately, the server chooses one primary response using the relative weights for gestures, speech and bubbles (30, 10 and 10 by default). Only enabled, available options with positive weights participate.
+
+One model turn can choose both a response and a destination. The assistant finishes the response before walking. It may stay in place or remain silent. If walking is the only option and the draw misses, the turn is skipped without a model call. Manual actions and idle roaming are independent. Edits are saved on the server and apply to the next draw.
+
+Use the same dialog to set the quiet interval (2–600 seconds, default 12) and the minimum gap between responses (1–30 seconds in half-second steps, default 3). The timer resets when a turn starts. New events within about 180 ms share one turn. If the timer is due, pending events take priority. Calls and playback run in sequence and missed ticks never accumulate. The agent explicitly groups related gestures and optionally pairs them with a spoken line or a bubble. The first gesture starts with the line and the others follow without overlap. Responses play in order and wait for longer gestures and speech to finish. Timing changes take effect while running. The server saves the pet library, selected pet, action definitions and timing across restarts.
+
+**模型接入** and **OBS** sit to the left of the collection button. The server uses a separate temporary browser session and cannot see your desktop tab. If the list stays empty, see [collection diagnostics](docs/live-source.md#排查没有互动的情况) to check the server status and compare chat markup.
+
+### Model connections
+
+Open **直播助理 → 模型接入** to authorize Codex or Grok Build on a Linux systemd server using the official device flow. You can also configure API keys for nine built-in providers. **保存并选用** saves the selection and per-model parameters without running inference. **测试连接** asks for confirmation before sending synthetic events and may use paid credits. Connection checks do not send live chat or broadcast content.
+
+Use a trusted HTTPS connection. The private server file contains plaintext keys. Do not commit it or include it in shared exports. See the [setup and recovery guide](docs/model-access.md) for client installation, hostname restrictions and built-in models.
+
+### Server browser check
+
+With permission from the platform and room owner, set `LIVE_HELPER_BROWSER=1` and `CHROMIUM_BIN` in `.env` and restart the Unix service. Run as a regular user with a sandbox-capable Chromium. Ubuntu system services may use a temporary dynamic user as described in [the source guide](docs/live-source.md). The default is headless Chromium. Linux services can also run full Chrome on a private virtual monitor with `LIVE_HELPER_CHROMIUM_SYSTEMD=1` and `LIVE_HELPER_CHROMIUM_DISPLAY=wayland`. This requires GNOME Shell with headless Wayland support and `dbus-run-session`. Both modes use a fresh guest profile on the server.
+
+Export the same settings for the standalone check. Use `cargo run --locked --example room_check -- --self-test` for a blank page or replace `--self-test` with an authorized numeric room ID. The standalone tool checks room state and visible controls without listening for interactions. It uses a private pipe and removes the temporary profile on normal exit.
+
 ## Installation
 
 ### Windows x64
@@ -65,6 +121,7 @@ Create an optional `.env` file in the state directory using [.env.example](.env.
 - Windows and Linux select CUDA dependencies if `nvidia-smi` detects a usable NVIDIA GPU. Set `TTS_WB_DEVICE=cpu` to force CPU mode. macOS uses CPU.
 - The service listens on `127.0.0.1:7860` by default. On a trusted LAN, set `TTS_WB_HOST` to the host’s LAN IP, restart the service, then open `http://<host-ip>:7860` to use the console and export URLs. Use `TTS_WB_PORT` to change the port.
 - For a private reverse proxy, set `TTS_WB_ALLOWED_HOST=voice.example.com,tts.example.com` to the exact hostnames, without schemes or ports. Preserve the original `Host` (including any custom port) and `Origin`. Restart the service after editing. Restrict access at the proxy.
+- On a trusted network, `TTS_WB_ALLOWED_HOST=*` accepts any hostname. This disables the hostname allowlist and retains Origin checks for writes. Keep the unauthenticated console off the public internet.
 - Explicit engine paths override installed defaults. Set `TTS_WB_INSTALL_ENGINES=0` if you provide all engines and FFmpeg yourself.
 
 ## Voices and audio
@@ -119,6 +176,8 @@ Set `TTS_WB_ENGINES` to the absolute path of a local JSON file. Use a unique ID 
 
 Workers start on demand. Write one UTF-8 JSON object per line to stdout and flush each reply. Log to stderr. Send `{"loaded":true}` when ready. Each stdin line supplies `text`, `out`, `ref` (a local path or null), `ref_text`, `instruct`, `speed`, `temperature`, `top_p` and `repetition_penalty`. Write a RIFF/WAVE file to `out` and reply `{"ok":true}` or `{"ok":false}`. The same worker can handle many requests. Review third-party workers before entrusting them with audio or text.
 
+Set `TTS_WB_WETEXT_OFFLINE=1` in the local .env to restrict the optional CosyVoice WeText frontend to cached files. An incomplete cache may cause upstream text normalization to be skipped. Verify number pronunciation separately.
+
 ## Development and releases
 
 With Rust and FFmpeg installed, run `cargo run --release --locked`. This source checkout uses the current directory or `TTS_WB_HOME` for data. It respects existing engine paths in `.env`. To provision the two default engines from source, install uv and run `cargo run --release --locked -- --managed`. Use `--lan` only on trusted networks or pass `--host IP --port PORT`.
@@ -128,6 +187,9 @@ node --test tests/i18n.test.cjs
 cargo fmt --check
 cargo test --locked
 cargo build --locked
+python tests/test_collection.py
+python tests/test_models.py
+python tests/test_pets.py
 python -m pip install numpy soundfile
 python -m unittest discover -s tests -v
 python tests/smoke.py

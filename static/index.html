@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>音色工作台</title>
+<title>Live Helper · 直播控制台</title>
 <script src="i18n.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%237057ef'/%3E%3Cpath d='M8 16v5m5-10v14m5-18v22m5-16v10m5-7v4' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
@@ -16,11 +16,15 @@
   --border: #dddfea;
   --danger: #bd384d;
   --radius: 12px;
-  --panel-shadow: 0 4px 16px rgba(41,34,84,.035), 0 1px 3px rgba(41,34,84,.02);
 }
 * { box-sizing: border-box }
 html[lang="en"]:not(.localized) body { visibility: hidden }
+/* Keep the navigation in the first row. The panels manage their own overflow. */
 body {
+  height: 100dvh;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
   margin: 0;
   background: #f6f7fb;
   color: var(--ink);
@@ -62,7 +66,7 @@ a:hover { text-decoration: underline }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.frame { width: min(1160px, 92%); margin: 0 auto }
+.frame { width: 100%; min-width: 0 }
 .hint { color: var(--secondary); font-size: 13px }
 .btn, summary {
   border: 1px solid var(--border);
@@ -95,11 +99,33 @@ a:hover { text-decoration: underline }
 .icon-btn[data-act="delete"]:hover { background: #fff0f2; color: var(--danger) }
 
 /* Workspace header and engine preferences */
-.masthead { background: #fff; border-bottom: 1px solid var(--line); position: relative; z-index: 2 }
+.masthead { flex: none; background: #fff; border-bottom: 1px solid var(--line); position: relative; z-index: 2 }
 .topbar, h1, #status, summary, .engine, .setting { display: flex; align-items: center }
-.topbar { min-height: 76px; gap: 28px }
-h1 { gap: 12px; margin-right: auto; font-size: 22px; letter-spacing: .02em }
-.brand { width: 38px; height: 38px; filter: drop-shadow(0 3px 5px #7149e724) }
+.topbar { min-height: 53px; gap: 24px; flex-wrap: wrap; row-gap: 8px; padding: 7px 16px }
+h1 { gap: 12px; margin-right: auto; font-size: 18px; letter-spacing: .02em }
+#live, #voiceStudio { min-width: 0; min-height: 0 }
+#voiceStudio { display: flex; flex-direction: column }
+#appHeader { background: white; border-bottom: 1px solid var(--line) }
+.appNav, .appBrand, .appTabs { display: flex; align-items: center }
+#appHeader .appNav { width: 100%; gap: 30px; padding-inline: 16px }
+.appBrand { font-size: 18px; font-weight: 750; gap: 8px; letter-spacing: -.45px; white-space: nowrap }
+.appBrand .icon { background: linear-gradient(145deg,#9068ff,#5b36dc); border-radius: 8px; color: white; width: 29px; height: 29px; padding: 4px; stroke-width: 2.3 }
+.appTabs { gap: 18px }
+.appTabs button { min-height: 48px; padding: 2px 4px 0; font-size: 14px; font-weight: 550; color: var(--secondary); border-bottom: 2px solid transparent; white-space: nowrap }
+.appTabs button:hover, .appTabs [aria-selected=true] { color: var(--purple) }
+.appTabs [aria-selected=true] { border-color: currentColor }
+.appTabs .icon { width: 17px; height: 17px }
+@media(max-width: 540px) {
+  #appHeader .appNav { gap: 16px; padding-inline: 10px }
+  .appBrand { font-size: 16px; gap: 6px }
+  .appTabs { gap: 10px }
+  .appTabs button { min-height: 42px; font-size: 13px; padding-inline: 2px }
+  .appTabs .icon { display: none }
+}
+@media(max-width: 320px) {
+  #appHeader .appNav { gap: 10px; overflow-x: auto }
+  .appBrand .icon { display: none }
+}
 #status { gap: 24px; color: #494c62; font-size: 14px }
 .engine { gap: 7px; font-weight: 500 }
 .engine span { font-size: 13px; color: var(--secondary); font-weight: 400 }
@@ -125,6 +151,9 @@ summary .icon { width: 17px; height: 17px }
   top: calc(100% + 12px);
   right: 0;
   width: min(342px, 92vw);
+  max-height: max(96px, 100dvh - 140px);
+  overflow: auto;
+  overscroll-behavior: contain;
   background: white;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -161,13 +190,23 @@ summary .icon { width: 17px; height: 17px }
 .switch:checked::before { transform: translateX(16px) }
 
 /* Speech editor */
-main { display: grid; grid-template-columns: minmax(0, 1.92fr) minmax(350px, 1fr); gap: 24px; padding: 36px 0 56px }
-.panel { border: 1px solid var(--line); border-radius: 20px; background: white; box-shadow: var(--panel-shadow); min-width: 0 }
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(360px, 34%, 560px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1px;
+  background: var(--line);
+}
+.panel { background: white; min-width: 0 }
+.studio, aside, #history, #voices { overscroll-behavior: contain }
 .studio {
-  --gutter: 32px;
+  --gutter: 16px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  min-height: 0;
+  overflow: auto;
   position: relative;
   isolation: isolate;
   padding: var(--gutter);
@@ -184,8 +223,8 @@ main { display: grid; grid-template-columns: minmax(0, 1.92fr) minmax(350px, 1fr
     linear-gradient(120deg, #f4f1ff, #ebe8ff);
   mask-image: linear-gradient(#000 10%, transparent);
 }
-.intro { position: relative; padding-bottom: 24px }
-.intro h2 { font-size: 28px; letter-spacing: .02em; line-height: 1.35 }
+.intro { position: relative; padding-bottom: 14px }
+.intro h2 { font-size: 22px; letter-spacing: .02em; line-height: 1.35 }
 .intro p { font-size: 14px; margin-top: 7px; color: var(--secondary) }
 .soundscape {
   position: absolute;
@@ -202,7 +241,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.92fr) minmax(350px, 1fr
   flex-direction: column;
   resize: vertical;
   overflow: hidden;
-  min-height: clamp(204px, 22vh + 44px, 304px);
+  min-height: clamp(124px, 22dvh, 250px);
   border: 1px solid var(--border);
   border-radius: 14px;
   background: #fff;
@@ -235,6 +274,8 @@ textarea::placeholder, input::placeholder { color: #70748a; opacity: 1 }
 .counter span { color: #71758a }
 .counter.over, #msg, #settingError, #formError { color: var(--danger); font-size: 14px }
 .field, fieldset { min-width: 0; margin: 23px 0 0; padding: 0; border: 0 }
+.studio :is(.field, fieldset) { margin-top: 14px }
+.studio :is(.field > label, legend) { margin-bottom: 6px }
 .field > label, legend { display: block; font-weight: 600; padding: 0; margin-bottom: 10px }
 select, .field input:not([type=range]) {
   appearance: none;
@@ -259,12 +300,12 @@ select {
   box-shadow: 0 0 0 3px #8054f418;
 }
 .selection { position: relative }
-#voiceSel { height: 54px; padding-left: 58px; font-weight: 500 }
+#voiceSel { height: 44px; padding-left: 58px; font-weight: 500 }
 #selectedOrb[hidden] + #voiceSel { padding-left: 16px; color: var(--secondary); font-weight: 400 }
-.selection .orb { width: 30px; position: absolute; left: 15px; top: 12px; pointer-events: none }
+.selection .orb { width: 30px; position: absolute; left: 15px; top: 7px; pointer-events: none }
 .chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px }
 .chip {
-  height: 48px;
+  height: 40px;
   border: 1px solid var(--border);
   color: #4d5065;
   font-weight: 500;
@@ -273,7 +314,7 @@ select {
 .chip .icon { width: 21px; height: 21px }
 .chip:hover { border-color: #b2a2f6; color: var(--purple) }
 .chip.on { background: var(--tint); color: #6941e6; border-color: #8665f0; font-weight: 600 }
-#genBtn { font-size: 17px; min-height: 54px; border-radius: var(--radius); margin-top: 30px; gap: 10px }
+#genBtn { font-size: 16px; min-height: 44px; border-radius: var(--radius); margin-top: 16px; gap: 8px }
 #genBtn .icon { width: 23px; height: 23px; stroke-width: 2.2 }
 #genBtn:disabled .icon { animation: pulse .9s ease-in-out infinite alternate }
 @keyframes pulse { to { transform: scaleY(.5) } }
@@ -288,8 +329,10 @@ audio::-webkit-media-controls-panel { background-color: #f2f1fa }
 .result .icon { width: 17px; height: 17px }
 
 /* Voice library and history */
-aside { min-width: 0; display: flex; flex-direction: column; gap: 22px }
-aside .panel { padding: 24px }
+aside { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: auto }
+aside .panel { padding: 12px 16px }
+.library { display: flex; flex-direction: column; min-height: 180px; max-height: 60% }
+.library h2, .new-voice { flex: none }
 aside h2 { display: flex; align-items: center; gap: 10px }
 aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 1.9 }
 .count {
@@ -302,10 +345,10 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
   font-variant-numeric: tabular-nums;
 }
 .count:empty { display: none }
-#voices { margin: 10px -6px 14px; max-height: 278px; overflow-y: auto; padding: 0 6px }
+#voices { margin: 6px -6px 10px; min-height: 0; overflow-y: auto; padding: 0 6px }
 .voice { display: flex; align-items: center; padding: 5px 0; gap: 4px }
 .voice + .voice { border-top: 1px solid #f0f0f6 }
-.pick { text-align: left; min-width: 0; flex: 1; gap: 10px; min-height: 65px; justify-content: start; padding: 6px 0; border-radius: 10px }
+.pick { text-align: left; min-width: 0; flex: 1; gap: 10px; min-height: 50px; justify-content: start; padding: 3px 0; border-radius: 10px }
 .pick:hover .name { color: var(--purple) }
 .portrait { position: relative; display: flex }
 .pick[aria-pressed=true] .portrait::after {
@@ -372,7 +415,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 }
 .new-voice:hover { background: #ebe6ff }
 .new-voice .icon { width: 18px; height: 18px; stroke-width: 2.1 }
-.recent { display: flex; flex: 1; flex-direction: column; min-height: 220px }
+.recent { display: flex; flex: 1; flex-direction: column; min-height: 155px }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
 #clearHistory { min-height: 34px; padding: 0 8px; margin: -3px -8px -3px 0; border-radius: 8px; font-size: 13px; color: var(--secondary) }
 #clearHistory:hover { background: #fff0f2; color: var(--danger) }
@@ -381,7 +424,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 132px;
+  min-height: 0;
   margin: 8px -4px 0;
   padding: 0 4px;
   overflow-y: auto;
@@ -446,7 +489,7 @@ aside h2 .icon { color: var(--purple); width: 22px; height: 22px; stroke-width: 
 .link-row { border-top: 1px solid var(--line); padding: 9px 0; font-size: 14px; justify-content: space-between }
 .link-row .hint { display: block; overflow-wrap: anywhere }
 .revoke { font-size: 13px; flex: none; min-height: 36px; padding: 0 6px }
-#installNotice { margin-top: 18px; background: var(--tint); padding: 12px 16px; border-radius: 12px; font-size: 14px; color: var(--purple); overflow-wrap: anywhere }
+#installNotice { flex: none; max-height: 20dvh; overflow: auto; background: var(--tint); padding: 8px 16px; font-size: 14px; color: var(--purple); overflow-wrap: anywhere }
 #retryInstall { margin-left: 8px; font-weight: 600; min-height: 32px; color: var(--purple); text-decoration: underline }
 #otherEngines { overflow-wrap: anywhere; max-height: 140px; overflow-y: auto }
 
@@ -490,63 +533,42 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
 #formError { margin: 0 auto 0 0; overflow-wrap: anywhere }
 .dialog-foot button { flex: none }
 
-@media (min-width: 881px) and (max-height: 800px) {
-  .topbar { min-height: 68px }
-  main { padding: 24px 0 }
-  .studio { --gutter: 26px }
-  .field, fieldset { margin-top: 19px }
-  #genBtn { margin-top: 24px }
-  aside { gap: 18px }
-  aside .panel { padding: 20px 22px }
-  .pick { min-height: 58px }
-  .recent { min-height: 196px }
-}
 @media (max-width: 1100px) {
-  .frame { width: 94% }
-  main { gap: 18px }
-  .studio { --gutter: 24px }
   .chips { gap: 8px }
   .chip { gap: 6px }
-  aside .panel { padding: 20px }
 }
 @media (max-width: 880px) {
-  .frame { width: min(94%, 740px) }
-  .topbar { min-height: 68px; gap: 16px }
+  .topbar { gap: 12px }
   #status { gap: 14px }
-  main { grid-template-columns: 100%; padding: 24px 0 36px }
-  aside { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
-  #voices { max-height: 344px }
+  main { grid-template-columns: 100%; grid-template-rows: minmax(0,1.45fr) minmax(0,1fr) }
+  aside { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(180px, 1fr) }
+  .library { max-height: none }
   .orb { width: 38px }
   .pick { min-height: 58px }
   .icon-btn { width: 32px }
   #busy { font-size: 12px }
 }
 @media (max-width: 720px) {
-  .frame { width: calc(100% - 32px) }
-  .topbar { flex-wrap: wrap; padding: 14px 0 12px; gap: 12px }
-  h1 { font-size: 19px; gap: 9px }
-  .brand { width: 32px; height: 32px }
+  .topbar { padding: 7px 10px; gap: 8px }
+  h1 { font-size: 17px; gap: 9px }
+
   summary { font-size: 13px; min-height: 34px; padding: 0 10px; gap: 6px }
   #status { order: 1; width: 100%; padding-left: 4px; font-size: 12px; gap: 18px; flex-wrap: wrap; row-gap: 5px }
   .engine { gap: 5px }
   .engine::before { width: 6px; height: 6px }
   .engine span { font-size: 12px }
   .preferences { width: min(342px, 100vw - 32px) }
-  .panel { border-radius: 16px }
-  main { padding: 16px 0 28px; gap: 16px }
-  .studio { --gutter: 20px }
-  .intro { padding-bottom: 18px }
-  .intro h2 { font-size: 24px }
+  .studio { --gutter: 12px }
+  aside .panel { padding: 10px 12px }
   .intro p { font-size: 13px }
   .soundscape { height: 112px }
   aside { display: flex }
-  #history { flex: auto; contain: none; max-height: 420px }
+  .library { max-height: 240px }
   .orb { width: 42px }
   .pick { min-height: 62px }
   .pick .orb { width: 36px }
   .icon-btn { width: 40px; height: 42px }
   .icon-btn .icon { width: 18px; height: 18px }
-  #genBtn { margin-top: 22px; font-size: 16px; min-height: 50px }
   .field, fieldset { margin-top: 18px }
   .editor { min-height: 194px }
   textarea { padding: 14px 14px 0 }
@@ -577,9 +599,6 @@ input[type="range"] { accent-color: var(--purple); width: 100%; height: 40px; di
   .result { justify-content: space-between; margin-top: 10px }
 }
 @media (max-width: 380px) {
-  .frame { width: calc(100% - 24px) }
-  .studio { --gutter: 15px }
-  aside .panel { padding: 16px }
   .chip { font-size: 12px }
   .chips { gap: 5px }
   .pick { gap: 8px }
@@ -593,7 +612,7 @@ html:lang(en) #status { flex-wrap: wrap; row-gap: 5px }
 html:lang(en) :is(h1, summary, .engine) { white-space: nowrap }
 html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, black 45%) }
 @media (max-width: 950px) {
-  html:lang(en) .topbar { flex-wrap: wrap; padding: 14px 0 12px; gap: 12px }
+  html:lang(en) .topbar { gap: 8px }
   html:lang(en) #status { order: 1; width: 100%; padding-left: 4px }
 }
 @media (max-width: 620px), (min-width: 881px) and (max-width: 1050px) {
@@ -657,18 +676,31 @@ html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, b
   </symbol>
 </svg>
 
+<header id="appHeader">
+  <div class="frame appNav">
+    <div class="appBrand"><svg class="icon" aria-hidden="true"><use href="#wave"/></svg>Live Helper</div>
+    <div class="appTabs" role="tablist" aria-label="控制台">
+      <button role="tab" id="liveTab" aria-controls="live" aria-selected="true">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8"/><circle cx="12" cy="12" r="2"/></svg>直播助理
+      </button>
+      <button role="tab" id="voiceTab" aria-controls="voiceStudio" aria-selected="false" tabindex="-1">
+        <svg class="icon" aria-hidden="true"><use href="#mic"/></svg>音色控制台
+      </button>
+    </div>
+  </div>
+</header>
+<div id="live" role="tabpanel" aria-labelledby="liveTab" lang="zh-CN"></div>
+<script src="models.js"></script>
+<script src="pet-player.js"></script>
+<script src="captions.js"></script>
+<script src="caption-editor.js"></script>
+<script src="pets.js"></script>
+<script src="stream-preview.js" data-hls-src="hls.light.min.js"></script>
+<script src="live.js"></script>
+<div id="voiceStudio" role="tabpanel" aria-labelledby="voiceTab" hidden>
 <header class="masthead">
   <div class="frame topbar">
-    <h1>
-      <svg class="brand" viewBox="0 0 38 38" aria-hidden="true">
-        <defs><linearGradient id="brand" x2=".9" y2="1">
-          <stop stop-color="#9874ff"/><stop offset=".6" stop-color="#7050ef"/><stop offset="1" stop-color="#633ce0"/>
-        </linearGradient></defs>
-        <rect width="38" height="38" rx="11" fill="url(#brand)"/>
-        <path d="M8.5 17v5m5.25-10v14M19 8v22m5.25-16v10m5.25-7v4" stroke="white" stroke-width="3.2" stroke-linecap="round"/>
-      </svg>
-      音色工作台
-    </h1>
+    <h1>音色工作台</h1>
     <div id="status" role="status">
       <div class="engine">CosyVoice <span id="cosyStatus">连接中</span></div>
       <div class="engine">GPT-SoVITS <span id="gptStatus">连接中</span></div>
@@ -799,6 +831,7 @@ html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, b
     </section>
   </aside>
 </main>
+</div>
 
 <dialog id="deleteDlg" aria-labelledby="deleteTitle" aria-describedby="deleteWarning deletePreview">
   <div class="dialog-body">
@@ -1111,7 +1144,10 @@ function selectEmotion(value) {
 }
 $('emotions').onclick = event => {
   const button = event.target.closest('button');
-  if (button) selectEmotion(button.value);
+  if (button) {
+    selectEmotion(button.value);
+    $('live').saveStudio({audition_emotion: button.value});
+  }
 };
 
 // Translate only known factory values. User names, clips and transcripts are data.
@@ -1130,6 +1166,35 @@ function voiceColor(id) {
   const fixed = {opt1: 0, gptv2: 1, 'cosy-builtin': 2};
   return fixed[id] ?? Array.from(id).reduce((n, c) => (n + c.charCodeAt(0)) % 6, 0);
 }
+const tabs = [$('liveTab'), $('voiceTab')];
+function activateTab(tab, persist = true) {
+  if (persist) $('live').saveStudio({voice_studio: tab === $('voiceTab')});
+  for (const item of tabs) {
+    const selected = item === tab;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    $(item.getAttribute('aria-controls')).hidden = !selected;
+  }
+  if (tab === $('liveTab')) {
+    $('voiceStudio').querySelectorAll('audio').forEach(audio => audio.pause());
+  } else {
+    selectVoice();
+  }
+  tab.focus({preventScroll: true});
+}
+tabs.forEach((tab, index) => {
+  tab.onclick = () => activateTab(tab);
+  tab.onkeydown = event => {
+    const target = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0, End: tabs.length - 1
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    activateTab(tabs[target]);
+  };
+});
 function selectVoice() {
   const id = $('voiceSel').value;
   $('selectedOrb').hidden = !id;
@@ -1146,11 +1211,30 @@ function selectVoice() {
     }
   }
 }
-$('voiceSel').onchange = selectVoice;
+let preferredVoice = '';
+$('live').restoreAudition = ({voice, emotion: savedEmotion, show}) => {
+  preferredVoice = voice || '';
+  if (voices.some(v => v.id === preferredVoice)) {
+    $('voiceSel').value = preferredVoice;
+    selectVoice();
+  }
+  if (savedEmotion) selectEmotion(savedEmotion);
+  if (show) activateTab($('voiceTab'), false);
+};
+if ($('live').initialStudio) $('live').restoreAudition($('live').initialStudio);
+$('voiceSel').onchange = () => {
+  preferredVoice = $('voiceSel').value;
+  selectVoice();
+  $('live').saveStudio({audition_voice_id: preferredVoice});
+};
 async function loadVoices() {
-  const data = await api('/api/voices');
-  const selected = $('voiceSel').value;
+  const data = await api('/api/voices').catch(error => {
+    $('live').voiceLoadFailed();
+    throw error;
+  });
+  const selected = $('voiceSel').value || preferredVoice;
   voices = data;
+  $('live').setVoices(voices.map(v => ({id: v.id, name: voiceName(v)})));
   $('voiceCount').textContent = voices.length;
   $('voiceSel').replaceChildren(...voices.map(v => new Option(voiceName(v), v.id)));
   if (!voices.length) $('voiceSel').add(new Option(t('请先新建音色'), ''));
@@ -1186,7 +1270,7 @@ $('voices').onclick = event => {
   if (act === 'delete') delVoice(id).catch(showError);
   if (act === 'select') {
     $('voiceSel').value = id;
-    selectVoice();
+    $('voiceSel').onchange();
   }
 };
 

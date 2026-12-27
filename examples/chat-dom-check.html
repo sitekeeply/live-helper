@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>直播聊天区检查 · Live Helper</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7fb;color:#24233a;font:16px/1.75 system-ui,sans-serif}
+main{margin:8vh auto;width:min(92%,640px);background:white;border:1px solid #e7e7f1;border-radius:18px;padding:clamp(18px,5vw,38px)}
+h1{font-size:25px;line-height:1.35;margin:4px 0 16px}
+small{color:#6040d1;font-weight:650}
+p{color:#525369;margin:12px 0}
+ol{padding-left:24px;margin:20px 0 24px}
+li{padding:4px 0}
+a{display:inline-block;background:#6541d9;color:white;font-weight:600;padding:9px 18px;border-radius:10px;text-decoration:none;cursor:grab;margin:10px 0 4px}
+details{border-top:1px solid #e7e7f1;padding-top:14px;font-size:14px}
+summary{cursor:pointer;color:#5132bb}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+</style>
+<main>
+  <small>Live Helper</small>
+  <h1>检查你正在看的聊天区</h1>
+  <p>只核对聊天列表的结构和变化次数。检查在当前标签页内完成，不读取昵称、发言正文或 Cookie，不保存、不上传，也不启动采集。</p>
+  <ol>
+    <li>把下方按钮拖到浏览器书签栏。<br>
+      <a id="check" draggable="true">检查直播聊天区</a>
+    </li>
+    <li>切回已获准查看的抖音直播间，点击刚保存的书签。将鼠标移到一条发言正文上，保持页面在前台。</li>
+    <li>等约 10 秒，复制弹窗中的统计数字即可。请勿转发聊天内容、链接或账号信息。</li>
+  </ol>
+  <details>
+    <summary>查看检查脚本</summary>
+    <p>只在数字房间号的直播标签页运行一次。若浏览器不支持此书签，可直接提供「元素」面板中遮去内容的标签结构。</p>
+    <pre id="source"></pre>
+  </details>
+</main>
+<script>
+function inspectChat() {
+  const path = location.pathname
+  if (location.origin !== 'https://live.douyin.com' || !/^\/[0-9]{1,24}\/?$/.test(path)) {
+    alert('请在已获准查看的抖音直播间标签页点击此书签。')
+    return
+  }
+  const visible = el => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const shown = (scope, selector) => [...scope.querySelectorAll(selector)].filter(visible)
+  const blocked = () => shown(document, '[id*=captcha],[class*=captcha],iframe[src*=captcha],[id*=login-panel],[class*=login-mask],[data-e2e=login-modal]').length > 0
+  if (blocked() || document.hidden) return
+  const panel = '#chatroom, [data-e2e="live-chat-room"]'
+  const row = '.webcast-chatroom___item'
+  const name = '.webcast-chatroom___nickname'
+  const wrapper = '.webcast-chatroom___item-wrapper'
+  const body = '.webcast-chatroom___content-with-emoji-text'
+  function list() {
+    const panels = shown(document, panel)
+    for (const selector of ['.webcast-chatroom___list, #chatroom-list', '[role="log"]']) {
+      for (const root of panels) {
+        const feed = shown(root, selector).find(el =>
+          !el.querySelector(':scope > .webcast-chatroom___bottom-message'))
+        if (feed) return feed
+      }
+    }
+  }
+  const feed = list()
+  const start = feed ? shown(feed, row).length : 0
+  let changes = 0, texts = 0
+  const observer = new MutationObserver(records => {
+    for (const change of records) {
+      changes++
+      if (change.type === 'characterData' ||
+          [...change.addedNodes, ...change.removedNodes].some(n => n.nodeType === Node.TEXT_NODE)) texts++
+    }
+  })
+  if (feed) observer.observe(feed, {
+    subtree:true, childList:true, characterData:true,
+    attributeFilter:['data-msg-id','data-message-id']
+  })
+  const stop = () => {
+    observer.disconnect()
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', stop)
+    window.removeEventListener('pagehide', stop)
+  }
+  const timer = setTimeout(() => {
+    stop()
+    if (location.pathname !== path || blocked() || document.hidden) return
+    const current = list()
+    const items = current ? shown(current, row) : []
+    const matches = items.filter(el => {
+      const nick = el.querySelector(name)
+      const parts = shown(el, body)
+      if (nick) return visible(nick) && parts.some(part => !nick.contains(part))
+      // Count just the layout. Do not read names or even the separator text.
+      const first = parts[0]
+      const wrap = first?.closest(wrapper)
+      if (!wrap || wrap.closest(row) !== el) return false
+      return [first, first.parentElement].some(container => {
+        const sibling = container?.previousElementSibling
+        return container !== wrap && wrap.contains(container) && sibling?.matches('span') &&
+          !sibling.childElementCount && !sibling.matches(body) && visible(sibling)
+      })
+    })
+    const ids = items.filter(el => el.hasAttribute('data-msg-id') || el.hasAttribute('data-message-id'))
+    // In quirks mode, an unqualified :hover may omit non-link elements.
+    const target = [...document.querySelectorAll('[class]:hover, [id]:hover, [role]:hover')].pop()
+    const yes = value => value ? '是' : '否'
+    const lines = [
+      '可见聊天区 ' + shown(document, panel).length + '，找到列表 ' + yes(current) + '，列表切换 ' + yes(current !== feed),
+      '可见行 ' + start + ' → ' + items.length + '，符合昵称与正文结构 ' + matches.length + '，带消息 ID ' + ids.length,
+      '列表变化 ' + changes + ' 次，其中文字变化 ' + texts + ' 次',
+      '鼠标位置匹配列表 ' + yes(current && target && current.contains(target)) +
+        '，匹配消息行 ' + yes(target?.closest(row)) + '，匹配正文 ' + yes(target?.closest(body))
+    ]
+    const dialog = document.createElement('dialog')
+    const report = document.createElement('textarea')
+    const close = document.createElement('button')
+    const label = document.createElement('strong')
+    label.textContent = '聊天区检查完成 · 10 秒'
+    report.readOnly = true
+    report.setAttribute('aria-label', '本地统计')
+    report.value = lines.join('\n')
+    report.style.cssText = 'display:block;width:100%;height:10em;font:14px/1.6 system-ui;margin:12px 0;color:#24233a;background:#f6f7fb;border:0;padding:10px'
+    dialog.style.cssText = 'margin:auto;inset:0;position:fixed;width:min(540px,90vw);padding:20px;font:16px/1.5 system-ui;color:#24233a;background:white;border:0;border-radius:14px'
+    close.textContent = '关闭'
+    close.style.cssText = 'background:#6541d9;color:white;border-radius:8px;border:0;padding:8px 18px;cursor:pointer'
+    close.addEventListener('click', () => dialog.close())
+    dialog.addEventListener('close', () => dialog.remove(), {once:true})
+    dialog.append(label, report, close)
+    document.body.append(dialog)
+    dialog.showModal()
+    report.select()
+  }, 10000)
+  document.addEventListener('visibilitychange', stop)
+  window.addEventListener('pagehide', stop)
+}
+const code = '(' + inspectChat.toString() + ')()'
+document.getElementById('source').textContent = code
+const check = document.getElementById('check')
+check.href = 'javascript:' + encodeURIComponent(code)
+check.addEventListener('click', event => {
+  event.preventDefault()
+  alert('请把按钮拖到书签栏，再到直播间点击书签。')
+})
+</script>
+</html>

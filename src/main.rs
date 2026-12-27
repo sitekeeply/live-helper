@@ -1,7 +1,9 @@
+mod collection;
 mod data;
 mod engine;
 mod links;
 mod managed;
+mod models;
 #[cfg(windows)]
 mod service;
 
@@ -40,6 +42,8 @@ use tokio::{
 use tower_http::services::ServeFile;
 type App = Arc<Inner>;
 struct Inner {
+    models: models::Models,
+    collector: collection::Collector,
     paths: Paths,
     setup: managed::Setup,
     db: Mutex<Db>,
@@ -63,6 +67,7 @@ impl Inner {
             .map_err(|_| bad("音色名称、引擎或参数无效"))
     }
 }
+#[derive(Debug)]
 struct Fault(StatusCode, &'static str);
 impl IntoResponse for Fault {
     fn into_response(self) -> Response {
@@ -481,25 +486,42 @@ async fn upload(State(a): State<App>, headers: HeaderMap, raw: Bytes) -> R<Json<
         json!({"name":key.trim_end_matches(".wav"),"path":key}),
     ))
 }
+fn host_allowed(host: &str, configured: &str) -> bool {
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    let name = authority.host().trim_matches(['[', ']']);
+    if name.is_empty() || host.contains('@') {
+        return false;
+    }
+    name.eq_ignore_ascii_case("localhost")
+        || name.parse::<IpAddr>().is_ok()
+        || configured
+            .split(',')
+            .map(str::trim)
+            .any(|allowed| allowed == "*" || name.eq_ignore_ascii_case(allowed))
+}
+
+#[test]
+fn wildcard_hosts_are_opt_in() {
+    assert!(host_allowed("localhost:7860", ""));
+    assert!(host_allowed("[::1]:7860", ""));
+    assert!(!host_allowed("other.example.com", "voice.example.com"));
+    assert!(host_allowed("VOICE.example.com:443", "voice.example.com"));
+    assert!(host_allowed("other.example.com:8443", "*"));
+    assert!(!host_allowed("", "*"));
+    assert!(!host_allowed("bad host", "*"));
+    assert!(!host_allowed("user@host", "*"));
+}
+
 async fn guard(req: Request, next: Next) -> Response {
     let host = req
         .headers()
         .get("host")
         .and_then(|x| x.to_str().ok())
         .unwrap_or("");
-    let name = host
-        .parse::<axum::http::uri::Authority>()
-        .ok()
-        .map(|a| a.host().trim_matches(['[', ']']).to_lowercase())
-        .unwrap_or_default();
     let configured = env::var("TTS_WB_ALLOWED_HOST").unwrap_or_default();
-    if !(name == "localhost"
-        || name.parse::<IpAddr>().is_ok()
-        || (!name.is_empty()
-            && configured
-                .split(',')
-                .any(|allowed| name.eq_ignore_ascii_case(allowed.trim()))))
-    {
+    if !host_allowed(host, &configured) {
         return Fault(StatusCode::FORBIDDEN, "请使用主机 IP 或已配置的主机名访问").into_response();
     }
     if !matches!(
@@ -515,11 +537,63 @@ async fn guard(req: Request, next: Next) -> Response {
     }) {
         return Fault(StatusCode::FORBIDDEN, "不允许跨来源写入").into_response();
     }
-    let private = req.uri().path().starts_with("/api/");
+    if req.uri().path().starts_with("/api/models") {
+        // Do not inherit a wildcard hostname for secret-bearing operations.
+        let hosts = env::var("LIVE_HELPER_MODEL_HOSTS").unwrap_or(configured);
+        let exact = hosts
+            .split(',')
+            .filter(|s| s.trim() != "*")
+            .collect::<Vec<_>>()
+            .join(",");
+        if !host_allowed(host, &exact)
+            || req
+                .headers()
+                .get("sec-fetch-site")
+                .is_some_and(|v| v == "cross-site")
+        {
+            return Fault(StatusCode::FORBIDDEN, "请使用受信任的模型管理地址").into_response();
+        }
+        if req.method() == axum::http::Method::POST
+            && req
+                .headers()
+                .get("x-live-helper")
+                .is_none_or(|v| v != "models")
+        {
+            return Fault(StatusCode::FORBIDDEN, "请从模型接入面板操作").into_response();
+        }
+    }
+    let stream = req.uri().path() == "/stream.m3u8" || req.uri().path().starts_with("/stream/");
+    if stream
+        && req
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site")
+    {
+        return Fault(StatusCode::FORBIDDEN, "请从受信任的直播机读取媒体源").into_response();
+    }
+    let private = stream || req.uri().path().starts_with("/api/");
+    let atlas = req.uri().path().starts_with("/api/models/pets/atlas/");
+    let strip = req.uri().path().starts_with("/api/models/pets/strips/");
     let mut resp = next.run(req).await;
     if private {
+        let cache = if strip
+            && resp.status() == StatusCode::OK
+            && resp
+                .headers()
+                .get("content-type")
+                .is_some_and(|mime| mime == "image/png")
+        {
+            "private, max-age=31536000, immutable"
+        } else if atlas
+            && resp.headers().contains_key("etag")
+            && matches!(resp.status(), StatusCode::OK | StatusCode::NOT_MODIFIED)
+        {
+            "private, no-cache, must-revalidate"
+        } else {
+            "no-store"
+        };
         resp.headers_mut()
-            .insert("cache-control", "no-store".parse().unwrap());
+            .insert("cache-control", cache.parse().unwrap());
     }
     resp.headers_mut()
         .insert("x-content-type-options", "nosniff".parse().unwrap());
@@ -530,11 +604,32 @@ async fn guard(req: Request, next: Next) -> Response {
     resp
 }
 fn main() -> anyhow::Result<()> {
+    if env::args().nth(1).as_deref() == Some("--model-http-worker") {
+        models::worker();
+        return Ok(());
+    }
     #[cfg(windows)]
     if env::args().nth(1).as_deref() == Some("--service") {
         return service::dispatch();
     }
-    run(|| Ok(()), std::future::pending())
+    run(|| Ok(()), shutdown_signal())
+}
+
+// Let the runtime drop the encoder, its pipes and the private TS window
+// when the service manager sends SIGTERM or an operator presses Ctrl+C.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let (Ok(mut term), Ok(mut interrupt)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            tokio::select! { _=term.recv()=>{}, _=interrupt.recv()=>{} }
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 fn run(
@@ -599,6 +694,8 @@ async fn serve(
     let paths = Paths::new()?;
     let db = Db::load(&paths)?;
     let a = Arc::new(Inner {
+        models: models::Models::open(&paths.data),
+        collector: collection::Collector::default(),
         setup,
         paths,
         db: Mutex::new(db),
@@ -608,23 +705,114 @@ async fn serve(
         compute: AsyncMutex::new(()),
         since: Instant::now(),
     });
+    // Keep HTML and its scripts in sync even when a proxy caches JS aggressively.
+    const I18N: &str = include_str!("../static/i18n.js");
+    const LIVE: &str = include_str!("../static/live.js");
+    const CAPTIONS: &str = include_str!("../static/captions.js");
+    const CAPTION_EDITOR: &str = include_str!("../static/caption-editor.js");
+    const PETS: &str = include_str!("../static/pets.js");
+    const PLAYER: &str = include_str!("../static/pet-player.js");
+    const MODELS: &str = include_str!("../static/models.js");
+    const MONITOR: &str = include_str!("../static/stream-preview.js");
+    const HLS: &str = include_str!("../static/vendor/hls.light.min.js");
+    let mut page = include_str!("../static/index.html").to_owned();
+    for (name, script) in [
+        ("i18n.js", I18N),
+        ("live.js", LIVE),
+        ("captions.js", CAPTIONS),
+        ("caption-editor.js", CAPTION_EDITOR),
+        ("stream-preview.js", MONITOR),
+        ("hls.light.min.js", HLS),
+        ("models.js", MODELS),
+        ("pets.js", PETS),
+        ("pet-player.js", PLAYER),
+    ] {
+        use sha2::{Digest, Sha256};
+        let hash = format!("{:x}", Sha256::digest(script.as_bytes()));
+        page = page.replace(
+            &format!("src=\"{name}\""),
+            &format!("src=\"{name}?v={}\"", &hash[..16]),
+        );
+    }
+    let page = Bytes::from(page);
+    let javascript = |source: &'static str| {
+        get(move || async move {
+            (
+                [
+                    ("content-type", "text/javascript; charset=utf-8"),
+                    ("cache-control", "no-cache"),
+                ],
+                source,
+            )
+        })
+    };
     let router = Router::new()
+        .route("/", get(move || async move { Html(page) }))
+        .route("/i18n.js", javascript(I18N))
+        .route("/live.js", javascript(LIVE))
+        .route("/captions.js", javascript(CAPTIONS))
+        .route("/caption-editor.js", javascript(CAPTION_EDITOR))
+        .route("/stream-preview.js", javascript(MONITOR))
+        .route("/hls.light.min.js", javascript(HLS))
         .route(
-            "/",
-            get(|| async { Html(include_str!("../static/index.html")) }),
+            "/hls.LICENSE.txt",
+            get(|| async { include_str!("../static/vendor/hls.LICENSE.txt") }),
         )
-        .route(
-            "/i18n.js",
-            get(|| async {
-                (
-                    [
-                        ("content-type", "text/javascript; charset=utf-8"),
-                        ("cache-control", "no-cache"),
-                    ],
-                    include_str!("../static/i18n.js"),
+        .route("/models.js", javascript(MODELS))
+        .route("/pets.js", javascript(PETS))
+        .route("/pet-player.js", javascript(PLAYER))
+        .merge(models::assistant::obs::router())
+        .nest(
+            "/api/models",
+            Router::new()
+                .route("/", get(models::status))
+                .route(
+                    "/preferences",
+                    get(models::preferences::status)
+                        .post(models::preferences::update)
+                        .layer(DefaultBodyLimit::max(128 * 1024)),
                 )
-            }),
+                .route("/pets", get(models::pets::status))
+                .route("/pets/idle/{revision}", get(models::pets::overlay_idle))
+                .route("/pets/atlas/{revision}", get(models::pets::overlay_image))
+                .route("/pets/strips/{asset}/{row}", get(models::pets::strip))
+                .route("/pets/{id}/image", get(models::pets::image))
+                .route("/pets/select", post(models::pets::select))
+                .route("/pets/timing", post(models::pets::timing))
+                .route("/pets/canvas", post(models::pets::arrange))
+                .route("/pets/walk-preview", post(models::pets::captions::preview))
+                .route("/pets/stream", post(models::pets::stream))
+                .route("/pets/play", post(models::pets::play))
+                .route(
+                    "/pets/actions",
+                    post(models::pets::actions).layer(DefaultBodyLimit::max(96 * 1024)),
+                )
+                .route(
+                    "/pets/import",
+                    post(models::pets::import)
+                        .layer(DefaultBodyLimit::max(models::pets::MAX_UPLOAD)),
+                )
+                .route("/assistant", get(models::assistant::status))
+                .route("/assistant/start", post(models::assistant::start))
+                .route("/assistant/stop", post(models::assistant::stop))
+                .route("/assistant/feedback", post(models::assistant::feedback))
+                .route("/assistant/voice", post(models::assistant::voice))
+                .route("/assistant/speak", post(models::assistant::speak))
+                .route(
+                    "/assistant/speak/stop",
+                    post(models::assistant::stop_speech),
+                )
+                .route("/configure", post(models::configure))
+                .route("/action", post(models::action))
+                .route("/cancel", post(models::cancel))
+                .route("/device", post(models::device))
+                .layer(DefaultBodyLimit::max(16 * 1024)),
         )
+        .route("/api/collection/room", get(collection::room))
+        .route("/api/collection/check", post(collection::check))
+        .route("/api/collection/start", post(collection::start))
+        .route("/api/collection/stop", post(collection::stop))
+        .route("/api/collection/status", get(collection::status))
         .route("/api/status", get(status))
         .route("/api/settings", post(settings))
         .route("/api/install/retry", post(retry_install))
@@ -658,6 +846,13 @@ async fn serve(
         .layer(middleware::from_fn(guard))
         .with_state(a.clone());
     ready()?;
+    #[cfg(unix)]
+    let stream = models::assistant::obs::hls::supervise(a.clone());
+    #[cfg(not(unix))]
+    let stream = std::future::pending::<()>();
+    models::preferences::restore_room(&a)
+        .map_err(|_| anyhow::anyhow!("room monitor unavailable"))?;
+    let monitor = collection::supervise(a.clone());
     managed::Setup::start(a);
     println!(
         "TTS workbench listening on port {}",
@@ -665,6 +860,8 @@ async fn serve(
     );
     tokio::select! {
         result = axum::serve(listener, router).into_future() => result?,
+        _ = stream => {}
+        _ = monitor => {}
         _ = stop => {}
     }
     Ok(())
