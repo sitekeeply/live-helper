@@ -71,6 +71,15 @@ def probe(root, kind):
 def main(args):
     import certifi
 
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # Bind abi3 extensions (e.g. tokenizers) to this interpreter. The
+        # empty-PATH build check must fail before downloading engine wheels.
+        import ctypes
+
+        abi = ctypes.PyDLL(str(Path(sys._MEIPASS) / "python3.dll"))
+        if not abi.Py_IsInitialized():
+            raise RuntimeError("The bundled python3.dll does not forward to the running interpreter")
+
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if stream is not None:
             stream.reconfigure(encoding="utf-8")

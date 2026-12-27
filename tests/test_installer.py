@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import install
 import native
 from build_msi import NS, make_source
 from build_native import assets, stage_docs
+from build_runtime import interpreter_binaries
 
 
 class Download(unittest.TestCase):
@@ -82,6 +84,19 @@ class Download(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install.extract_wheel(archive, target)
         self.assertFalse((self.root / "bad").exists())
+
+    def test_windows_abi_forwarder_comes_from_base_interpreter(self):
+        base = self.root / "base python"
+        base.mkdir()
+        (base / "python310.dll").touch()
+        with patch.object(sys, "base_prefix", str(base)), patch.object(sys, "platform", "win32"):
+            with self.assertRaisesRegex(FileNotFoundError, "python3.dll"):
+                interpreter_binaries()
+            abi = base / "python3.dll"
+            abi.touch()
+            self.assertEqual(interpreter_binaries(), ["--add-binary", f"{abi}{os.pathsep}."])
+        with patch.object(sys, "platform", "darwin"):
+            self.assertEqual(interpreter_binaries(), [])
 
     def test_private_windows_dlls_follow_the_engine_and_restore_path(self):
         archive = self.root / "mkl.whl"

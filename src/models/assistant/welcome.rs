@@ -596,9 +596,10 @@ mod tests {
         let first = timeout(Duration::from_secs(3), async {
             loop {
                 pcm.read_exact(&mut samples).await?;
-                if samples
-                    .chunks_exact(2)
-                    .any(|p| i16::from_le_bytes([p[0], p[1]]).unsigned_abs() > 1000)
+                let (frames, _) = samples.as_chunks::<2>();
+                if frames
+                    .iter()
+                    .any(|&sample| i16::from_le_bytes(sample).unsigned_abs() > 1000)
                 {
                     return Ok::<_, std::io::Error>(start.elapsed());
                 }

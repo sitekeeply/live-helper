@@ -25,6 +25,17 @@ def native_target():
     return f"{os_id}-{arch}"
 
 
+def interpreter_binaries():
+    if sys.platform != "win32":
+        return []
+    # PyInstaller sees python310.dll, but not the abi3 extensions that we
+    # install later. Ship their stable ABI forwarder from the same CPython.
+    abi = Path(sys.base_prefix) / "python3.dll"
+    if not abi.is_file():
+        raise FileNotFoundError(f"Missing CPython stable ABI library: {abi}")
+    return ["--add-binary", f"{abi}{os.pathsep}."]
+
+
 def wheel_name(url):
     parts = urlsplit(url)
     name = unquote(parts.path.rsplit("/", 1)[-1])
@@ -100,6 +111,7 @@ def resolve(name, backend, work, assets):
 def freeze(target, out, work):
     if sys.version_info[:2] != (3, 10) or native_target() != target:
         raise ValueError("Use the target platform's 64-bit CPython 3.10 build environment")
+    binaries = interpreter_binaries()
     assets = work / "assets"
     assets.mkdir()
     manifests = {}
@@ -124,7 +136,8 @@ def freeze(target, out, work):
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--noupx",
            "--name", "live-helper-runtime", "--workpath", work / "build",
            "--distpath", out, "--specpath", work, "--log-level", "WARN",
-           "--add-data", str(assets) + os.pathsep + "assets", "--collect-data", "certifi"]
+           "--add-data", str(assets) + os.pathsep + "assets", "--collect-data", "certifi",
+           *binaries]
     for module in sorted(sys.stdlib_module_names - omit):
         spec = importlib.util.find_spec(module)
         if spec is None:

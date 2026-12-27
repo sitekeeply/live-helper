@@ -476,3 +476,10 @@ Rust 测试 9 项、隔离 HTTP 拒绝路径 2 项、国际化测试通过。内
 - 探测与工作进程都在导入前注册当前引擎的 DLL 目录，保留句柄和进程内搜索路径至退出。验证脚本覆盖解包、空路径、异常恢复和缺少该目录的引擎。Windows 原生测试用临时 Rust DLL 检查按名称加载。两个引擎的探测均增加 32 × 32 的 CPU 矩阵乘法。
 - 23 上 Rust 88 项通过、22 项默认忽略，前端 7 项通过，Python 49 项通过、5 项音视频联调跳过。格式、Clippy 和差异检查通过。Linux x64 重新打包后，在隔离网络内通过两个真实引擎的导入、计算及模拟合成冒烟测试。另模拟 Windows 核对两种引擎、两种启动方式的目录注册时序。
 - 诊断与临时构建约占 798 MiB，复用了引擎依赖缓存。未下载模型权重、发起推理计费、重启直播服务或触发工作流。Windows 原生 DLL 测试及安装升级仍待从新提交手动运行工作流验证。
+
+## 2026-12-27 · 迎宾测试兼容新版 Clippy，补齐 Windows Python 稳定 ABI
+
+- [本轮构建](https://github.com/sitekeeply/live-helper/actions/runs/52099885992) 的 Linux 和 Intel Mac 在同一个迎宾测试上触发 `chunks_exact_to_as_chunks`。Apple 芯片 Mac 用 Rust 1.100.0 复现后，按每个采样两字节读取，保持原音量阈值。新旧判定对全部 65,536 个采样值和 2,880 组完整缓冲区的结果一致。
+- [Windows 日志](https://github.com/sitekeeply/live-helper/actions/runs/52099885992/job/161098149724) 显示 PyTorch 已完成计算，之后导入 `tokenizers` 失败。现在从构建解释器的 `sys.base_prefix` 打包 `python3.dll`，启动时按包内路径加载并检查解释器状态。两套 Windows CPU 依赖中 7 个稳定 ABI 扩展共引用 283 个不同符号，静态核对 CPython 3.10.22 的两个 DLL 均能解析。Windows 原生加载与安装升级待新工作流验证。
+- 本机格式和 Clippy 严格检查通过。Rust 88 项通过、22 项默认忽略，前端 7 项通过，Python 50 项通过、5 项音视频联调跳过。Mac ARM64 的 ZIP 和 tar.gz 构建成功，安装器自检、签名校验、归档校验及空 `PATH` 的 WAV 测试通过。两个模拟引擎通过打包后的工作进程调用了实际的 `tokenizers` 0.21.4，服务冒烟测试通过。
+- 本机临时环境约 3.3 GiB，Rust 发布构建用时 112 秒。未安装系统服务、下载模型权重或触发发布。GitHub 的 [Mac ARM64 任务](https://github.com/sitekeeply/live-helper/actions/runs/52099885992/job/161098149731) 因托管运行器容量不足被取消，未执行构建步骤。保留四平台验证。
