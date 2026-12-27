@@ -92,6 +92,8 @@ class Download(unittest.TestCase):
             self.assertIn("](system_voice.py)", contents)
             self.assertIn("https://github.com/sitekeeply/live-helper/releases/latest", contents)
             self.assertIn("https://github.com/sitekeeply/live-helper/blob/main/.github/", contents)
+            for target in ("docs/model-access.md#", "docs/obs.md#", "src/models/assistant-system.txt"):
+                self.assertIn("](https://github.com/sitekeeply/live-helper/blob/main/" + target, contents)
             for package in assets("0.0.1"):
                 self.assertIn(package, contents)
             if name == "README.md":

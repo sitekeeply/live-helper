@@ -82,7 +82,7 @@ cargo run --locked --example room_check -- "$ROOM_ID"
 
 ## 安装
 
-### Windows x64
+### Windows x64 安装包
 
 从[最新发布页](https://github.com/sitekeeply/live-helper/releases/latest)下载 `.msi` 安装包，双击安装。
 

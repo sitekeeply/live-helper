@@ -29,7 +29,12 @@ def stage_docs(stage):
         text = (ROOT / name).read_text(encoding="utf-8")
         text = text.replace("](.env.example)", "](env.example)")
         text = text.replace("](examples/system_voice.py)", "](system_voice.py)")
-        text = text.replace("](.github/", "](https://github.com/sitekeeply/live-helper/blob/main/.github/")
+        # Source-only links retain their paths and section anchors online.
+        for folder in (".github", "docs", "src"):
+            text = text.replace(
+                f"]({folder}/",
+                f"](https://github.com/sitekeeply/live-helper/blob/main/{folder}/",
+            )
         (stage / name).write_text(text, encoding="utf-8")
 
 
