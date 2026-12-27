@@ -27,6 +27,9 @@ use tokio::{
     time::{interval, sleep, timeout, Instant, MissedTickBehavior},
 };
 
+#[path = "srt.rs"]
+mod srt;
+
 const SAMPLE_RATE: usize = 48_000;
 fn frame_step(fps: u32) -> Duration {
     Duration::from_nanos(1_000_000_000 / u64::from(fps))
@@ -48,6 +51,7 @@ struct Job {
     dir: Arc<TempDir>,
     format: (u32, u32, u32),
     last_read: Option<Instant>,
+    srt: watch::Receiver<srt::State>,
     ready: bool,
     // Manual poses are local to this encoder. Replacing the encoder, pet
     // or action map must never cause a pending pose to play later.
@@ -87,6 +91,7 @@ impl Job {
 #[derive(Default)]
 pub(crate) struct Hub {
     job: Option<Job>,
+    srt: srt::Endpoint,
     failed: bool,
     changed: watch::Sender<()>,
 }
@@ -136,11 +141,17 @@ impl Hub {
     }
     pub(super) fn status(&self, output: &Output, enabled: bool, version: u64) -> Value {
         let mut state = output.status();
-        state["connected"] = json!(self
+        let hls_connected = self
             .job
             .as_ref()
             .and_then(|j| j.last_read)
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(6)));
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(6));
+        let (srt, srt_connected) = self
+            .srt
+            .snapshot(enabled, self.job.as_ref().map(|j| *j.srt.borrow()));
+        state["srt"] = srt;
+        state["hls_connected"] = json!(hls_connected);
+        state["connected"] = json!(hls_connected || srt_connected);
         state["manual_action"] = json!(self
             .job
             .as_ref()
@@ -171,13 +182,12 @@ fn unavailable() -> Fault {
 
 // The HTTP server owns this future. Neither readers nor assistant sessions
 // can create a second encoder or stop the idle animation.
-pub(crate) async fn supervise(app: App) {
-    let Ok(mut changes) = app
-        .models
-        .inner
-        .lock()
-        .map(|s| s.stream.changed.subscribe())
-    else {
+pub(crate) async fn supervise(app: App, web: std::net::SocketAddr) {
+    let endpoint = srt::Endpoint::from_env(web);
+    let Ok(mut changes) = app.models.inner.lock().map(|mut s| {
+        s.stream.srt = endpoint;
+        s.stream.changed.subscribe()
+    }) else {
         return;
     };
     let mut backoff = 2;
@@ -347,7 +357,8 @@ type Atlas = Option<(std::path::PathBuf, String)>;
 async fn run_stream(app: &App) -> Result<()> {
     let dir = Arc::new(tempfile::Builder::new().prefix("lh-hls-").tempdir()?);
     let id = super::id();
-    let canvas = {
+    let (report, srt) = watch::channel(srt::State::Starting);
+    let (canvas, endpoint) = {
         let mut s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
         if !s.pets.stream_enabled() {
             return Ok(());
@@ -359,16 +370,18 @@ async fn run_stream(app: &App) -> Result<()> {
             dir: dir.clone(),
             format: format(canvas),
             last_read: None,
+            srt,
             ready: false,
             manual: None,
         });
-        canvas
+        (canvas, s.stream.srt)
     };
     let run = async {
         let mut browser = Browser::renderer().await?;
         let result = async {
             setup(&mut browser, canvas).await?;
-            let mut mux = Encoder::open(&dir, &id, canvas.fps)?;
+            let relay = endpoint.start(dir.path(), report);
+            let mut mux = Encoder::open(&dir, &id, canvas.fps, relay.is_some())?;
             let (tx, rx) = watch::channel(None);
             // Rendering is allowed to miss a frame. It cannot delay the
             // audio clock or accumulate a queue of old frames.
@@ -707,15 +720,15 @@ struct Encoder {
     fps: u32,
 }
 impl Encoder {
-    fn open(dir: &TempDir, id: &str, rate: u32) -> Result<Self> {
+    fn open(dir: &TempDir, id: &str, rate: u32, srt: bool) -> Result<Self> {
         // fd 0 carries lossless PNGs. The otherwise unused fd 1 is a
         // socket, so the muxer can read PCM without a named pipe or port.
         let (writer, reader) = std::os::unix::net::UnixStream::pair()?;
         writer.set_nonblocking(true)?;
         let audio = UnixStream::from_std(writer)?;
         let fps = rate.to_string();
-        let mut child = ffmpeg()
-            .current_dir(dir.path())
+        let mut cmd = ffmpeg();
+        cmd.current_dir(dir.path())
             .stdout(Stdio::from(OwnedFd::from(reader)))
             .args([
                 "-filter_threads",
@@ -780,25 +793,35 @@ impl Encoder {
                 "96k",
                 "-threads:a",
                 "1",
-                "-f",
-                "hls",
-                "-hls_time",
-                "1",
-                "-hls_list_size",
-                "4",
-                "-hls_delete_threshold",
-                "3",
-                "-hls_start_number_source",
-                "epoch",
-                "-hls_flags",
+            ]);
+        let options = [
+            ("hls_time", "1"),
+            ("hls_list_size", "4"),
+            ("hls_delete_threshold", "3"),
+            ("hls_start_number_source", "epoch"),
+            (
+                "hls_flags",
                 "delete_segments+independent_segments+temp_file+omit_endlist",
-                "-hls_base_url",
-                "stream/",
-                "-hls_segment_filename",
-                &format!("pet-{id}-%08d.ts"),
-                PLAYLIST,
-            ])
-            .spawn()?;
+            ),
+            ("hls_base_url", "stream/"),
+            ("hls_segment_filename", &format!("pet-{id}-%08d.ts")),
+        ];
+        if srt {
+            // Both muxers receive the very same H.264 and AAC packets.
+            // The live socket bypasses HLS segment completion. Failure of
+            // the optional output must not take the preview or OBS offline.
+            let hls = options.map(|(k, v)| format!("{k}={v}")).join(":");
+            cmd.args(["-f", "tee"]).arg(format!(
+                "[f=hls:{hls}]{PLAYLIST}|[f=mpegts:onfail=ignore:flush_packets=1:pes_payload_size=0:mpegts_start_pid=256:mpegts_pmt_start_pid=4096]unix:srt.sock"
+            ));
+        } else {
+            cmd.args(["-f", "hls"]);
+            for (key, value) in options {
+                cmd.arg(format!("-{key}")).arg(value);
+            }
+            cmd.arg(PLAYLIST);
+        }
+        let mut child = cmd.spawn()?;
         let video = child.stdin.take().context("FFmpeg input")?;
         Ok(Self {
             child,
@@ -894,7 +917,8 @@ mod tests {
             .map_err(|_| anyhow!("cannot arrange test pet"))?;
         app.models.inner.lock().unwrap().assistant.active = subscription;
         super::super::tests::enable_stream(&app).await?;
-        let clock = tokio::spawn(supervise(app.clone()));
+        let web = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let clock = tokio::spawn(supervise(app.clone(), web.local_addr()?));
         wait_for_output(&app, TOKEN).await;
         let (id, dir) = {
             let s = app.models.inner.lock().unwrap();

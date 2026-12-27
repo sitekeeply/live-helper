@@ -259,8 +259,12 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 #panel[data-obs]{width:min(1050px,96vw);padding:18px 20px 14px;max-height:96dvh}
 #panel[data-obs] footer{margin-top:12px;display:flex;justify-content:flex-end;flex-wrap:wrap}
 #panel[data-obs] #fields{min-width:0}
-#obsBar,#obsAddress,#obsHeading{display:flex;align-items:center;gap:9px}
-#obsBar{justify-content:space-between;margin:12px 0 14px;flex-wrap:wrap}
+.obsAddress,#obsHeading{display:flex;align-items:center;gap:9px}
+#obsBar{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(150px,auto);align-items:center;gap:6px 14px;margin:12px 0 14px}
+#obsBar .obsAddress{grid-column:2;min-width:0}
+#obsBar [hidden]{display:none}
+#obsBar .obsAddress label{flex:0 0 30px;font-size:13px;font-weight:600}
+#obsBar .obsAddress button{flex:none;padding:7px 12px}
 #obsPower{display:flex;align-items:center;gap:8px;flex:none;margin:0 5px 0 0;font-weight:600;font-size:14px;cursor:pointer}
 :is(#obsEnabled,#instantJoin){appearance:none;position:relative;margin:0;padding:0;width:38px;height:22px;flex:none;background:#a6a3b1;border:0;border-radius:12px;cursor:pointer}
 :is(#obsEnabled,#instantJoin):after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:white;top:3px;left:3px;box-shadow:0 1px 2px #0002}
@@ -268,12 +272,12 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 :is(#obsEnabled,#instantJoin):checked:after{left:19px}
 :is(#obsEnabled,#instantJoin):focus-visible{outline:2px solid var(--purple);outline-offset:3px}
 :is(#obsEnabled,#instantJoin):disabled{cursor:wait;opacity:.6}
-#obsAddress{min-width:0;flex:1}
-#obsAddress input{margin:0;min-width:180px;flex:1;font-size:13px;font-family:ui-monospace,monospace;color:#4d4865;background:#f7f8fc}
-#obsState{font-size:13px;color:var(--muted);max-width:50%;display:flex;align-items:center;gap:6px}
-#obsState:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#a9a3b4}
-#obsState[data-online]:before{background:#1a996e}
-#obsState[data-error],#obsError,#roleError{color:#98451d}
+.obsAddress input{margin:0;min-width:0;flex:1;font-size:13px;font-family:ui-monospace,monospace;color:#4d4865;background:#f7f8fc}
+#obsBar [role=status]{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+#obsBar [role=status]:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#a9a3b4}
+#obsBar [data-online]:before{background:#1a996e}
+#obsBar [data-error],#obsError,#roleError{color:#98451d}
+#obsBar [data-error]:before{background:#b56124}
 #obsCopyNote,#obsError{display:block;font-size:13px;margin:4px 0}
 #obsCopyNote{color:var(--purple)}
 #obsCopyNote:empty,#obsError:empty{display:none}
@@ -333,7 +337,7 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 @media(max-height:740px){#panel[data-obs]{padding:12px 16px}#obsEditor{padding:10px 0}#obsBar{margin:9px 0}}
 #obsControls #obsOutput{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 #obsStatusNote{color:var(--muted);font-size:13px}
-@media(max-width:790px){#obsEditor{grid-template-columns:1fr;gap:12px}#obsControls .obs-pane:not(#obsWalkFields){display:grid;grid-template-columns:1fr 1fr}#obsState{max-width:none}#obsBar{align-items:flex-start;flex-direction:column}#obsAddress{width:100%}#obsControls #obsSizeCaption{border:0;padding:0}}
+@media(max-width:790px){#obsEditor{grid-template-columns:1fr;gap:12px}#obsControls .obs-pane:not(#obsWalkFields){display:grid;grid-template-columns:1fr 1fr}#obsBar{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}#obsBar .obsAddress{grid-column:1}#obsPower{grid-column:1/-1}#obsControls #obsSizeCaption{border:0;padding:0}}
 
 #assistantConfirm label{display:flex;align-items:center;gap:8px}
 #assistantConfirm input{width:84px;margin:0}
@@ -1325,8 +1329,12 @@ const defaultRole=['小满','你是主播身边的宠物搭档，温和、机灵
 $('#nameText').textContent=defaultRole[0]
 const config={
  role:['角色设定','<label>助理名称<input required maxlength="16" placeholder="输入助理名称"></label><label>角色提示词<textarea required maxlength="1980" placeholder="输入角色设定"></textarea></label><div id="roleError" role="alert"></div>','#nameText',defaultRole],
- obs:['OBS 媒体源',`<div id="obsBar"><label id="obsPower" title="切换后立即保存，服务重启后保留"><input type="checkbox" role="switch" id="obsEnabled" disabled>视频流</label><div id="obsAddress">
-<input id="obsUrl" readonly spellcheck="false" aria-label="HLS 媒体源地址"><button type="button" id="obsCopy">复制地址</button>
+ obs:['OBS 媒体源',`<div id="obsBar"><label id="obsPower" title="切换后立即保存，服务重启后保留"><input type="checkbox" role="switch" id="obsEnabled" disabled>视频流</label>
+<div class="obsAddress" id="obsSrtAddress" hidden><label for="obsSrtUrl">SRT</label>
+<input id="obsSrtUrl" readonly spellcheck="false" aria-label="SRT 媒体源地址" title="OBS 媒体源 · 输入格式 mpegts"><button type="button" id="obsSrtCopy" aria-label="复制 SRT 地址">复制地址</button>
+</div><div id="obsSrtState" role="status" hidden></div>
+<div class="obsAddress" id="obsAddress"><label for="obsUrl">HLS</label>
+<input id="obsUrl" readonly spellcheck="false" aria-label="HLS 媒体源地址"><button type="button" id="obsCopy" aria-label="复制 HLS 地址">复制地址</button>
 </div><div id="obsState" role="status">读取媒体源状态…</div></div>
 <span id="obsCopyNote" role="status"></span>
 <div id="obsEditor">
@@ -1404,9 +1412,22 @@ function updateObsState(){
  readiness(assistant)
  const source=assistant?.obs
  streamPreview?.update(source,assistant?.canvas)
- const online=!!source?.connected
+ const online=source?.hls_connected??!!source?.connected
  const status=$('#obsState')
  if(status){
+  const srt=source?.srt
+  const link=$('#obsSrtUrl'), indicator=$('#obsSrtState')
+  $('#obsSrtAddress').hidden=indicator.hidden=!srt||srt.status==='disabled'
+  if(srt){
+   const url=srt.url||''
+   if(link.value!==url)link.value=url
+   $('#obsSrtCopy').disabled=!url
+   const labels={off:'视频流已关闭',starting:'正在启动',listening:'等待 OBS 连接',connected:'OBS 已连接',
+    bind_failed:'UDP 端口不可用',unavailable:'请配置内网地址',failed:'SRT 输出异常'}
+   indicator.textContent=labels[srt.status]||'等待连接'
+   indicator.toggleAttribute('data-online',!!srt.connected)
+   indicator.toggleAttribute('data-error',['bind_failed','unavailable','failed'].includes(srt.status))
+  }
   const power=$('#obsEnabled')
   if(power&&!power.disabled&&typeof source?.enabled==='boolean')power.checked=source.enabled
   status.toggleAttribute('data-online',!!source?.encoding)
@@ -1438,15 +1459,20 @@ function setupObsPanel(){
  const input=$('#obsUrl'), note=$('#obsCopyNote')
  input.value=location.origin+'/stream.m3u8'
  if(['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(location.hostname))input.title='当前地址仅适用于本机'
- $('#obsCopy').onclick=async()=>{
-   try{await navigator.clipboard.writeText(input.value);note.textContent='已复制，可粘贴到 OBS 媒体源。'}
-   catch{
-     input.focus();input.select()
+ function copyAddress(field,kind){
+   return async()=>{
+     if(!field.value)return
      let ok=false
-     try{ok=document.execCommand('copy')}catch{}
-     note.textContent=ok?'已复制，可粘贴到 OBS 媒体源。':'地址已选中，请按 Ctrl+C 或 ⌘C 复制。'
+     try{await navigator.clipboard.writeText(field.value);ok=true}
+     catch{
+       field.focus();field.select()
+       try{ok=document.execCommand('copy')}catch{}
+     }
+     note.textContent=ok?(kind==='SRT'?'已复制 SRT 地址，OBS 输入格式填 mpegts。':'已复制 HLS 地址。'):'地址已选中，请按 Ctrl+C 或 ⌘C 复制。'
    }
  }
+ $('#obsCopy').onclick=copyAddress(input,'HLS')
+ $('#obsSrtCopy').onclick=copyAddress($('#obsSrtUrl'),'SRT')
  updateObsState()
  if(window.liveAssistantRequest)syncAssistant()
  const apply=$('#apply'), error=$('#obsError'), box=$('#obsCanvas'), well=$('#obsWell'), pet=$('#obsPet')

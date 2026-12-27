@@ -80,7 +80,9 @@
       line.state='cancelled'
       return {manual_speech:line}
     }
-    return structuredClone({...live,pet_revision:pet.revision,obs:{manual_speech:line,enabled:!!pet.stream_enabled,encoding:!!pet.stream_enabled,supported:true,status:pet.stream_enabled?'running':'off'}})
+    return structuredClone({...live,pet_revision:pet.revision,obs:{manual_speech:line,enabled:!!pet.stream_enabled,encoding:!!pet.stream_enabled,supported:true,
+      hls_connected:false,connected:!!pet.stream_enabled,srt:{url:'srt://192.168.1.30:7860?mode=caller&latency=200000',
+        connected:!!pet.stream_enabled,status:pet.stream_enabled?'connected':'off'},status:pet.stream_enabled?'running':'off'}})
   }
   const show=async item=>{
     if(item){
@@ -200,6 +202,8 @@
     click('[data-open=obs]')
     await wait()
     check(q('#panel').open&&!q('#obsControls').disabled&&q('#obsUrl').value.endsWith('/stream.m3u8'),'OBS editor')
+    check(q('#obsSrtUrl').readOnly&&q('#obsSrtUrl').value==='srt://192.168.1.30:7860?mode=caller&latency=200000'&&
+      !q('#obsSrtAddress').hidden&&!q('#obsSrtCopy').disabled,'SRT uses the advertised LAN endpoint')
     check(q('#obsPetArt').shadowRoot.querySelector('svg')&&q('#obsWidth').value==='1920','builtin in editor')
     const change=(id,val)=>{q(id).value=val;q(id).dispatchEvent(new Event('change'))}
     change('#obsPreset','1080x1920')
@@ -222,6 +226,7 @@
     await wait()
     check(q('#obsColor').value==='blue'&&q('#obsX').value==='370'&&q('#obsFps').value==='10','persistent position and rate')
     check(q('#obsEnabled').checked,'power persists')
+    check(q('#obsSrtState').hasAttribute('data-online')&&q('#obsState').textContent.includes('未检测到播放器'),'SRT and HLS have independent reader indicators')
     check(v.dataset.source==='/stream.m3u8?preview=1'&&q('#streamOpen').hidden&&!q('.actions button').disabled,'player uses marked stream')
     check(!q('#streamSound').hidden&&!v.muted,'preview audio enabled')
     check(q('#petSpeak').disabled,'a saved voice is required')

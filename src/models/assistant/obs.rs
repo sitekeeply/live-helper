@@ -995,7 +995,8 @@ for line in sys.stdin:
             .await
             .map_err(|_| anyhow::anyhow!("cannot set test canvas"))?;
         enable_stream(&app).await?;
-        let clock = tokio::spawn(hls::supervise(app.clone()));
+        let web = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let clock = tokio::spawn(hls::supervise(app.clone(), web.local_addr()?));
         hls::wait_for_output(&app, "private-subscription").await;
         {
             let s = app.models.inner.lock().unwrap();

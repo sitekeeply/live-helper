@@ -847,7 +847,7 @@ async fn serve(
         .with_state(a.clone());
     ready()?;
     #[cfg(unix)]
-    let stream = models::assistant::obs::hls::supervise(a.clone());
+    let stream = models::assistant::obs::hls::supervise(a.clone(), listener.local_addr()?);
     #[cfg(not(unix))]
     let stream = std::future::pending::<()>();
     models::preferences::restore_room(&a)
