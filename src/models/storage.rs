@@ -38,13 +38,13 @@ const FILE: &str = "connections.json";
 fn directory(data: &Path, create: bool) -> Result<PathBuf> {
     let dir = data.join("model-access");
     if dir.symlink_metadata().is_err() && create {
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
         }
-        builder.create(&dir)?;
+        #[cfg(not(unix))]
+        fs::create_dir(&dir)?;
     }
     match dir.symlink_metadata() {
         Ok(meta) => {

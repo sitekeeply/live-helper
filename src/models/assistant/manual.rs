@@ -15,7 +15,12 @@ pub(super) struct Line {
 
 enum Stage {
     Waiting,
-    Live { text: String, motion: bool },
+    Live {
+        #[cfg(unix)]
+        text: String,
+        #[cfg(unix)]
+        motion: bool,
+    },
     Done(Playback),
 }
 
@@ -61,12 +66,14 @@ impl Output {
             line.stage = Stage::Done(Playback::Cancelled);
         }
     }
+    #[cfg(unix)]
     pub(super) fn manual_text(&self) -> Option<&str> {
         match &self.manual.as_ref()?.stage {
             Stage::Live { text, .. } => Some(text),
             _ => None,
         }
     }
+    #[cfg(unix)]
     pub(super) fn manual_frame(&self, client: &str) -> Option<Value> {
         let Stage::Live { motion, .. } = &self.manual.as_ref()?.stage else {
             return None;
@@ -161,6 +168,7 @@ async fn play(app: App, ticket: String, generation: String, voice: String, text:
         let Ok(mut s) = app.models.inner.lock() else {
             return;
         };
+        #[cfg(unix)]
         let feedback = s.preferences.feedback();
         let output = &mut s.assistant.output;
         let valid = output.valid(&generation);
@@ -180,7 +188,9 @@ async fn play(app: App, ticket: String, generation: String, voice: String, text:
             return;
         }
         line.stage = Stage::Live {
+            #[cfg(unix)]
             text: text.clone(),
+            #[cfg(unix)]
             motion: feedback.animate,
         };
         output.state = Playback::Preparing;

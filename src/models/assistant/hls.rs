@@ -981,9 +981,10 @@ mod tests {
             .stdout
             .chunks(9600)
             .filter(|block| {
-                block
-                    .chunks_exact(2)
-                    .any(|v| i16::from_le_bytes([v[0], v[1]]).unsigned_abs() > 2000)
+                let (samples, _) = block.as_chunks::<2>();
+                samples
+                    .iter()
+                    .any(|&sample| i16::from_le_bytes(sample).unsigned_abs() > 2000)
             })
             .count();
         assert!((10..=12).contains(&audible), "audible tenths {audible}");
@@ -1004,7 +1005,8 @@ mod tests {
             .await?;
         assert!(video.status.success());
         let mut seen = [false; 4];
-        for rgb in video.stdout.chunks_exact(4 * 4 * 3) {
+        let (frames, _) = video.stdout.as_chunks::<{ 4 * 4 * 3 }>();
+        for rgb in frames {
             for (i, color) in [
                 [55u8, 65, 205],
                 [35, 183, 148],
@@ -1039,10 +1041,8 @@ mod tests {
             .output()
             .await?;
         assert!(top.status.success() && !top.stdout.is_empty());
-        assert!(top
-            .stdout
-            .chunks_exact(3)
-            .all(|c| c[1] > 210 && c[0] < 50 && c[2] < 50));
+        let (pixels, _) = top.stdout.as_chunks::<3>();
+        assert!(pixels.iter().all(|c| c[1] > 210 && c[0] < 50 && c[2] < 50));
 
         // A walking-only subscription must still move in the actual TS frames.
         choose(2, false, false, true);
@@ -1085,12 +1085,13 @@ mod tests {
             .output()
             .await?;
         assert!(scan.status.success());
-        let xs = scan
-            .stdout
-            .chunks_exact(640 * 4 * 3)
+        let (frames, _) = scan.stdout.as_chunks::<{ 640 * 4 * 3 }>();
+        let xs = frames
+            .iter()
             .map(|frame| {
-                frame[..640 * 3]
-                    .chunks_exact(3)
+                let (pixels, _) = frame[..640 * 3].as_chunks::<3>();
+                pixels
+                    .iter()
                     .position(|p| p[1] < 207)
                     .expect("missing walking pet")
             })
@@ -1175,13 +1176,8 @@ mod tests {
             .await?;
         assert!(rgb.status.success());
         // The built-in cat has light fur. The old custom idle cell was blue.
-        assert!(
-            rgb.stdout
-                .chunks_exact(3)
-                .filter(|c| c.iter().all(|x| *x > 185))
-                .count()
-                > 500
-        );
+        let (pixels, _) = rgb.stdout.as_chunks::<3>();
+        assert!(pixels.iter().filter(|c| c.iter().all(|x| *x > 185)).count() > 500);
         eprintln!("live pet change, assistant stop and capture end kept the same encoder");
 
         {
@@ -1201,9 +1197,11 @@ mod tests {
         finish_speech(&mut pcm);
         let head = SAMPLE_RATE * 955 / 1000 * 2;
         assert_eq!(pcm[..head], original[..head]);
-        let end = pcm[head..original.len()]
-            .chunks_exact(2)
-            .map(|s| i16::from_le_bytes([s[0], s[1]]))
+        let (samples, _) = pcm[head..original.len()].as_chunks::<2>();
+        let end = samples
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
             .collect::<Vec<_>>();
         assert_eq!(end[0], 12000);
         assert!(end.windows(2).all(|w| w[0] >= w[1] && w[0] - w[1] <= 9));

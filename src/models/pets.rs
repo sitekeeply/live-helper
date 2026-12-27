@@ -314,11 +314,8 @@ impl Canvas {
         let a = self.walk_area?;
         let axis = |p: u32, start: u32, extent: u32| {
             let travel = extent - self.size;
-            if travel == 0 {
-                50
-            } else {
-                ((p.saturating_sub(start).min(travel) * 100 + travel / 2) / travel) as u8
-            }
+            let scaled = p.saturating_sub(start).min(travel) * 100 + travel / 2;
+            scaled.checked_div(travel).unwrap_or(50) as u8
         };
         Some([axis(point[0], a.x, a.width), axis(point[1], a.y, a.height)])
     }
@@ -499,6 +496,7 @@ impl Library {
             .map(|a| (a.label.as_str(), Duration::from_millis(a.duration())))
     }
     // The display gets only the geometry and frame sequences of the current pet.
+    #[cfg(unix)]
     pub(super) fn overlay(&self) -> Value {
         let m = &self.current().manifest;
         let actions: Vec<_> = m
@@ -1105,4 +1103,28 @@ pub async fn timing(State(app): State<App>, Json(cmd): Json<SetTiming>) -> R<Jso
         gap_ms: cmd.gap_ms,
     };
     commit(&mut s, store)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_position_centers_a_fixed_axis_and_rounds_the_other() {
+        let canvas = Canvas {
+            x: 20,
+            y: 40,
+            size: 100,
+            walk_area: Some(WalkArea {
+                x: 20,
+                y: 40,
+                width: 500,
+                height: 100,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(canvas.relative([20, 40]), Some([0, 50]));
+        assert_eq!(canvas.relative([122, 40]), Some([26, 50]));
+        assert_eq!(canvas.relative([420, 40]), Some([100, 50]));
+    }
 }

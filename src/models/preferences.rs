@@ -169,6 +169,7 @@ impl Preferences {
     pub(super) fn voice_id(&self) -> &str {
         &self.settings.voice_id
     }
+    #[cfg(unix)]
     pub(super) fn feedback(&self) -> Feedback {
         self.settings.feedback
     }
@@ -178,6 +179,7 @@ impl Preferences {
     pub(super) fn instant_join(&self) -> bool {
         self.settings.instant_join
     }
+    #[cfg(unix)]
     pub(super) fn role_name(&self) -> Option<&str> {
         self.settings.role.as_ref().map(|r| r.name.trim())
     }

@@ -1,6 +1,6 @@
 //! One server-side encoder owns the current cue. No audio or control
 //! endpoints are exposed to a media player.
-use super::{id, Action, App, Feed};
+use super::{id, Action, App};
 use axum::{
     body::{to_bytes, Bytes},
     http::StatusCode,
@@ -36,14 +36,19 @@ pub(super) fn stream_status(state: &super::Runtime) -> Value {
     }
     #[cfg(not(unix))]
     {
-        let _ = state;
-        json!({"supported":false,"connected":false,"enabled":false,"status":"off"})
+        let mut status = state.assistant.output.status();
+        status["supported"] = json!(false);
+        status["connected"] = json!(false);
+        status["enabled"] = json!(false);
+        status["status"] = json!("off");
+        status
     }
 }
 
 const LEASE: Duration = Duration::from_secs(3);
 const CLAIM: Duration = Duration::from_secs(5);
 // Allow the 90 s WAV limit, voice release and one partial encoder frame.
+#[cfg(any(unix, test))]
 const MAX_PLAY: Duration = Duration::from_secs(91);
 const MAX_WAV: usize = 16 * 1024 * 1024;
 
@@ -57,8 +62,11 @@ pub(super) enum Playback {
     Preparing,
     Busy,
     Offered,
+    #[cfg(any(unix, test))]
     Starting,
+    #[cfg(any(unix, test))]
     Playing,
+    #[cfg(any(unix, test))]
     Ended,
     Cancelled,
     Failed,
@@ -66,6 +74,7 @@ pub(super) enum Playback {
 }
 
 struct Source {
+    #[cfg(any(unix, test))]
     client: String,
     generation: String,
     seen: Instant,
@@ -77,6 +86,7 @@ pub(super) enum Prepared {
 }
 
 struct Clip {
+    #[cfg(any(unix, test))]
     wav: Option<Bytes>,
     until: Instant,
 }
@@ -98,9 +108,6 @@ impl Output {
         self.source
             .as_ref()
             .is_some_and(|s| s.seen.elapsed() < LEASE)
-    }
-    fn owns(&self, client: &str) -> bool {
-        self.source.as_ref().is_some_and(|s| s.client == client)
     }
     fn valid(&self, generation: &str) -> bool {
         self.online()
@@ -130,18 +137,6 @@ impl Output {
             .is_some_and(|c| Instant::now() >= c.until)
         {
             self.finish(Playback::Unknown);
-        }
-    }
-    pub(super) fn encoder_ready(&mut self, client: &str) {
-        self.expire();
-        if self.owns(client) {
-            self.source.as_mut().unwrap().seen = Instant::now();
-        } else if self.source.is_none() {
-            self.source = Some(Source {
-                client: client.into(),
-                generation: id(),
-                seen: Instant::now(),
-            });
         }
     }
     pub(super) fn status(&self) -> Value {
@@ -178,7 +173,10 @@ impl Output {
                     return;
                 }
                 self.state = Playback::Offered;
+                #[cfg(not(any(unix, test)))]
+                drop(bytes);
                 self.clip = Some(Clip {
+                    #[cfg(any(unix, test))]
                     wav: Some(bytes),
                     until: Instant::now() + CLAIM,
                 });
@@ -188,6 +186,27 @@ impl Output {
     pub(super) fn pending(&mut self) -> bool {
         self.expire();
         self.clip.is_some()
+    }
+}
+
+// The HLS encoder is Unix-only. Its lease and playback protocol are
+// also exercised by platform-independent unit tests.
+#[cfg(any(unix, test))]
+impl Output {
+    fn owns(&self, client: &str) -> bool {
+        self.source.as_ref().is_some_and(|s| s.client == client)
+    }
+    pub(super) fn encoder_ready(&mut self, client: &str) {
+        self.expire();
+        if self.owns(client) {
+            self.source.as_mut().unwrap().seen = Instant::now();
+        } else if self.source.is_none() {
+            self.source = Some(Source {
+                client: client.into(),
+                generation: id(),
+                seen: Instant::now(),
+            });
+        }
     }
     fn take(&mut self, client: &str, frame: &str) -> Option<Bytes> {
         self.expire();
@@ -314,13 +333,15 @@ async fn render_voice(
     }
 }
 
+#[cfg(any(unix, test))]
 enum Receipt {
     Started,
     Ended,
     Failed,
 }
 
-fn frame(feed: &Feed, client: &str) -> Option<Value> {
+#[cfg(unix)]
+fn frame(feed: &super::Feed, client: &str) -> Option<Value> {
     if feed.output.manual_live() {
         return feed.output.manual_frame(client);
     }
@@ -1109,9 +1130,10 @@ for line in sys.stdin:
             .chunks(9600)
             .enumerate()
             .filter_map(|(n, block)| {
-                block
-                    .chunks_exact(2)
-                    .any(|v| i16::from_le_bytes([v[0], v[1]]).unsigned_abs() > 2000)
+                let (samples, _) = block.as_chunks::<2>();
+                samples
+                    .iter()
+                    .any(|&sample| i16::from_le_bytes(sample).unsigned_abs() > 2000)
                     .then_some(n)
             })
             .collect();
@@ -1144,11 +1166,11 @@ for line in sys.stdin:
         assert!(images.status.success());
         let mut with_caption = Vec::new();
         let mut wave = std::collections::HashSet::new();
-        for (i, frame) in images.stdout.chunks_exact(320 * 180 * 3).enumerate() {
+        let (frames, _) = images.stdout.as_chunks::<{ 320 * 180 * 3 }>();
+        for (i, frame) in frames.iter().enumerate() {
             let count = |rows: &[u8]| {
-                rows.chunks_exact(3)
-                    .filter(|p| p[0] > 120 && p[2] > 120)
-                    .count()
+                let (pixels, _) = rows.as_chunks::<3>();
+                pixels.iter().filter(|p| p[0] > 120 && p[2] > 120).count()
             };
             assert!(
                 count(&frame[320 * 124 * 3..]) > 350,

@@ -26,7 +26,8 @@ class MediaSource(unittest.TestCase):
                      "/stream/foo.ts", "/stream/private.wav"]:
             self.assertEqual(self.http(path)[0], 404, path)
         self.assertEqual(self.http("/stream.m3u8", **{"Sec-Fetch-Site": "cross-site"})[0], 403)
-        self.assertEqual(self.http("/stream.m3u8", b"{}")[0], 405)
+        # The Unix encoder registers a GET-only playlist. Other builds have no route.
+        self.assertEqual(self.http("/stream.m3u8", b"{}")[0], 405 if os.name == "posix" else 404)
         self.assertFalse(self.api("/assistant")["obs"]["connected"])
         self.assertIn(b"/stream.m3u8", self.http("/live.js")[1])
 
@@ -185,15 +186,21 @@ class MediaSource(unittest.TestCase):
     def test_stream_requires_the_panel_switch(self):
         library = self.api("/pets")
         self.assertFalse(library["stream_enabled"])
-        self.assertEqual(self.http("/stream.m3u8")[0], 503)
         state = self.api("/assistant")["obs"]
+        self.assertEqual(state["supported"], os.name == "posix")
+        self.assertEqual(self.http("/stream.m3u8")[0], 503 if state["supported"] else 404)
         self.assertFalse(state["enabled"] or state["encoding"] or state["connected"])
         self.assertEqual(state["status"], "off")
         cmd = dict(revision=library["revision"], enabled=True)
         for headers in ({"X-Live-Helper": None}, {"Origin": "https://other.invalid"},
                         {"Sec-Fetch-Site": "cross-site"}):
             self.api("/pets/stream", cmd, 403, **headers)
-        self.api("/pets/stream", dict(cmd, revision="old"), 409)
+        if state["supported"]:
+            self.api("/pets/stream", dict(cmd, revision="old"), 409)
+        else:
+            self.api("/pets/stream", cmd, 400)
+            self.api("/pets/stream", dict(cmd, revision="old"), 400)
+            self.assertFalse(self.api("/pets")["stream_enabled"])
         self.api("/pets/stream", dict(cmd, enabled=1), 422)
         self.api("/pets/stream", dict(cmd, room_id="other"), 422)
         self.assertFalse(self.api("/assistant")["obs"]["enabled"])

@@ -1,6 +1,8 @@
 //! The video encoder advances a single path. Idle motion never invokes a
 //! model, produces a chat row, or blocks a higher-priority interaction.
-use super::{Canvas, Duration, Feed, Instant};
+#[cfg(unix)]
+use super::Duration;
+use super::{Canvas, Feed, Instant};
 use crate::models::pets::captions::{self, Caption, Route};
 use serde_json::{json, Value};
 
@@ -8,6 +10,7 @@ use serde_json::{json, Value};
 enum Source {
     Assistant,
     Manual,
+    #[cfg(unix)]
     Free,
 }
 
@@ -65,7 +68,7 @@ impl Walk {
         let random = uuid::Uuid::new_v4().into_bytes();
         let mut best = None;
         let mut stride = 0;
-        for xy in random.chunks_exact(2) {
+        for xy in random.as_chunks::<2>().0 {
             let target = std::array::from_fn(|i| {
                 let lo = low[i].max(from[i].saturating_sub(size * 3));
                 let hi = high[i].min(from[i] + size * 3);
