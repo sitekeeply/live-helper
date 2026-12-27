@@ -374,6 +374,11 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
     if !prefs.instant_join() {
         s.assistant.cancel_greeting();
     }
+    if cmd.instant_join == Some(false) {
+        s.assistant.welcome.reset();
+    } else if cmd.feedback_weights.is_some() && !super::assistant::obs::welcome::enabled(&s) {
+        s.assistant.welcome.cancel();
+    }
     let prefs = &s.preferences;
     if _room_guard.is_some() {
         app.collector.configure_room(&prefs.settings.room_id)?;

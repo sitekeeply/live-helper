@@ -71,6 +71,7 @@ impl TurnClock {
 pub(super) struct Feed {
     clock: TurnClock,
     greeting: Option<greeting::Greeting>,
+    pub(super) welcome: obs::welcome::Welcome,
     active: Option<Active>,
     output: obs::Output,
     rows: VecDeque<Row>,
@@ -194,6 +195,7 @@ impl Feed {
         }
     }
     pub(super) fn stream_changed(&mut self) {
+        self.welcome.cancel();
         self.cancel_greeting();
         self.output.stop();
         self.output.disconnect();
@@ -205,6 +207,7 @@ impl Feed {
         }
     }
     pub(super) fn pet_changed(&mut self) {
+        self.welcome.cancel();
         self.cancel_greeting();
         // Old turns were validated against the previous action vocabulary.
         // Invalidate queued actions, but let a playing line finish.
@@ -247,6 +250,7 @@ impl Feed {
             self.clock = TurnClock::default();
             a.after = after
         }
+        self.welcome.cancel();
         a.feedback = cmd.feedback;
         a.feedback_version += 1;
         self.queued = 0;
@@ -273,6 +277,7 @@ impl Feed {
         Ok(())
     }
     fn end(&mut self, notice: Option<String>) {
+        self.welcome = Default::default();
         self.cancel_greeting();
         self.reset_walk();
         self.output.stop();
@@ -306,6 +311,7 @@ impl Feed {
 
     #[cfg(test)]
     fn publish(&mut self, action: Action, pet: &super::pets::Library, at: i64) -> Duration {
+        self.queued = self.queued.saturating_sub(1);
         self.publish_cue(action, Vec::new(), pet, at)
     }
     fn publish_cue(
@@ -323,12 +329,10 @@ impl Feed {
             Action::Walk { x, y } => {
                 let canvas = pet.canvas().unwrap_or_default();
                 if self.walk.as_ref().is_some_and(Walk::manual_in_progress) {
-                    self.queued = self.queued.saturating_sub(1);
                     return Duration::ZERO;
                 }
                 let Some(walk) = Walk::new(canvas, self.position(canvas), *x, *y, pet.captions())
                 else {
-                    self.queued = self.queued.saturating_sub(1);
                     return Duration::ZERO;
                 };
                 minimum = Duration::from_millis(walk.duration_ms);
@@ -339,7 +343,6 @@ impl Feed {
         }
         for id in gestures {
             let Some((name, duration)) = pet.action(&id) else {
-                self.queued = self.queued.saturating_sub(1);
                 return Duration::ZERO;
             };
             minimum += duration;
@@ -352,7 +355,6 @@ impl Feed {
         let label = (!labels.is_empty()).then(|| labels.join(" → "));
         self.sequence += 1;
         self.displayed = Some(Instant::now());
-        self.queued = self.queued.saturating_sub(1);
         self.rows.push_front(Row {
             order: self.sequence,
             name: self
@@ -410,6 +412,8 @@ impl Models {
                 "id":a.id,"run_id":a.run_id,"pending":a.pending,
                 "timer_turn":a.pending && feed.clock.timer,
                 "join_gesture":feed.greeting_frame(),
+                "instant_voice":if obs::welcome::enabled(s) {feed.welcome.status()} else {"off"},
+                "last_welcome_ms":feed.welcome.latency_ms(),
                 "timer_in_ms":feed.clock.remaining(Instant::now(),s.pets.timing().interval).as_millis(),
                 "obs":a.obs,"voice_id":a.voice_id,"voice_version":a.voice_version,"feedback":a.feedback,"feedback_version":a.feedback_version,"walk":feed.walk.as_ref().map(Walk::snapshot),"skipped":a.skipped,"queued":feed.queued,
                 "display":feed.displayed.map(|start| {
@@ -568,6 +572,7 @@ pub async fn voice(State(app): State<App>, Json(cmd): Json<ChangeVoice>) -> R<Js
         .ok_or_else(conflict)?;
     if a.voice_id != selected {
         s.preferences.live_voice(selected.as_deref())?;
+        feed.welcome.reset();
         a.voice_id = selected;
         a.voice_version += 1;
         // Switching between voices must not discard a pending model result,
@@ -663,7 +668,8 @@ pub async fn start(State(app): State<App>, Json(cmd): Json<Start>) -> R<Json<Val
         tokio::select! {
             biased;
             _=stop=>{},
-            _=task=>{}
+            _=task=>{},
+            _=obs::welcome::run(&app, &token)=>{}
         }
     });
     Ok(Json(response))
@@ -756,11 +762,13 @@ async fn listen(
             let mut stage = s.assistant.stage(canvas, s.pets.selected());
             feedback.walk = draw.walk;
             stage.join_gesture = s.assistant.greeted_in(cursor - events.len(), cursor);
-            stage.primary = Some(if stage.join_gesture.is_some() {
-                weights.welcome_primary(feedback).unwrap_or(draw.primary)
-            } else {
-                draw.primary
-            });
+            stage.primary = Some(
+                if stage.join_gesture.is_some() && !events.iter().any(|e| e.welcome_queued) {
+                    weights.welcome_primary(feedback).unwrap_or(draw.primary)
+                } else {
+                    draw.primary
+                },
+            );
             Ok(Some((
                 Batch::live(
                     &req.session,
@@ -863,6 +871,7 @@ async fn listen(
                     }
                     return Ok(None);
                 }
+                s.assistant.queued = s.assistant.queued.saturating_sub(1);
                 let before = s.assistant.sequence;
                 let minimum = s.assistant.publish_cue(
                     action,

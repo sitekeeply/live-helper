@@ -4,7 +4,7 @@ use super::{Action, Duration, Feed, Instant, Models, MotionStep, Row, Walk, MAX_
 use crate::models::pets::Motion;
 use serde_json::{json, Value};
 
-const MERGE_WINDOW: Duration = Duration::from_secs(5);
+pub(super) const MERGE_WINDOW: Duration = Duration::from_secs(5);
 
 pub(super) struct Greeting {
     order: u64,
@@ -111,36 +111,55 @@ impl Feed {
 
 impl Models {
     // Called under the collection lock, before waking the normal decision
-    // loop. Only a local sequence number crosses this path, never chat text.
-    pub(crate) fn viewer_arrived(&self, run_id: &str, order: usize) {
+    // loop. Only accepted joins supply display names, never chat or viewer IDs.
+    pub(crate) fn viewer_arrived(&self, run_id: &str, order: usize, names: &[&str]) -> bool {
         let Ok(mut guard) = self.inner.lock() else {
-            return;
+            return false;
         };
         let s = &mut *guard;
         let Some(active) = s.assistant.active.as_ref() else {
-            return;
+            return false;
         };
         if active.run_id != run_id
             || order <= active.after
             || !active.obs
-            || !active.feedback.animate
             || !s.preferences.instant_join()
             || !s.pets.stream_enabled()
             || !s.assistant.output.online()
+        {
+            return false;
+        }
+        let animate = active.feedback.animate;
+        let spoken = super::obs::welcome::reserve(s, order, names);
+        if !animate
             || s.assistant
                 .walk
                 .as_ref()
                 .is_some_and(Walk::manual_in_progress)
         {
-            return;
+            return spoken;
         }
         #[cfg(unix)]
         if s.stream.manual_pose(s.pets.render_version()) {
-            return;
+            return spoken;
         }
         if let Some(motion) = welcome_motion(s.pets.actions()) {
             s.assistant
                 .greet(order, motion, s.pets.selected(), s.preferences.name());
+        }
+        spoken
+    }
+
+    pub(crate) fn voice_changed(&self, voice_id: &str) {
+        if let Ok(mut s) = self.inner.lock() {
+            if s.assistant
+                .active
+                .as_ref()
+                .and_then(|a| a.voice_id.as_deref())
+                == Some(voice_id)
+            {
+                s.assistant.welcome.reset();
+            }
         }
     }
 }

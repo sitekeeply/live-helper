@@ -72,7 +72,7 @@ const layout = `<style>
 #petTimingForm>label{display:flex;align-items:center;gap:8px;margin:14px 0 6px;font-weight:550}
 #petTimingForm>label input[type=number]{width:92px;margin:0 0 0 auto}
 #petTimingForm>label[for=instantJoin]{cursor:pointer}
-#petTimingForm #instantJoin{margin-left:auto}
+#petTimingForm #instantJoinStatus{margin-left:auto;font-size:12px;font-weight:400;color:var(--muted);white-space:nowrap}
 #feedbackWeights{display:grid;grid-template-columns:82px minmax(0,1fr) 32px;gap:8px 12px;align-items:center;margin:16px 0 0;padding:13px 0 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums;font-size:13px}
 #feedbackWeights .weight-head{color:var(--muted);font-size:12px;margin-top:6px}
 #feedbackWeights .weight-head+.weight-head{grid-column:2/-1;text-align:right}
@@ -155,7 +155,7 @@ const layout = `<style>
 <header><h2 id="petTimingTitle">反馈频率与权重</h2><button type="button" class="bare" data-pet-close aria-label="关闭反馈设置"></button></header>
 <label title="没有新互动时按此间隔思考，进场和聊天会提前触发">推理间隔<input type="number" id="petInterval" min="2" max="600" step="1" required>秒</label>
 <label>反馈间隔<input type="number" id="petGap" min="1" max="30" step="0.5" required>秒</label>
-<label for="instantJoin" title="助理开启动作并输出到 OBS 时，新观众进场立即招手。5 秒内合并，关闭后仍由助理正常判断。">进场即时响应<input type="checkbox" role="switch" id="instantJoin" disabled></label>
+<label for="instantJoin" title="新观众进场时招手，用所选音色点名欢迎。昵称不适合朗读或合成超时时用通用欢迎语。5 秒内合并，关闭后交给助理判断。">进场即时响应<span id="instantJoinStatus" role="status"></span><input type="checkbox" role="switch" id="instantJoin" disabled></label>
 <div id="feedbackWeights" role="group" aria-label="行走几率与主要反馈权重">
 <span class="weight-head">主要反馈</span><span class="weight-head">权重</span>
 </div>

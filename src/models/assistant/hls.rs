@@ -506,6 +506,7 @@ fn report(app: &App, id: &str, key: &str, event: Receipt) {
         let was_starting = output.state == super::Playback::Starting;
         output.report(id, key, event);
         if was_starting && output.state == super::Playback::Playing {
+            s.assistant.welcome.started();
             if let Some(text) = output.manual_text().map(str::to_owned) {
                 s.assistant
                     .log_manual(text, s.preferences.role_name(), s.pets.selected());

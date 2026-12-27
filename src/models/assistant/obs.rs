@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::{sleep, timeout, Instant};
 
+#[path = "welcome.rs"]
+pub(in crate::models) mod welcome;
+
 #[path = "manual.rs"]
 pub(crate) mod manual;
 
@@ -279,6 +282,26 @@ fn spoken_line(text: &str) -> String {
     }
 }
 
+// All three callers share the workbench permit and produce private WAVs.
+async fn synthesize_wav(
+    app: &App,
+    voice: crate::data::Voice,
+    text: String,
+) -> Result<Bytes, Playback> {
+    let response = crate::synthesize(app.clone(), voice, text, None)
+        .await
+        .map_err(|e| {
+            if e.0 == StatusCode::CONFLICT {
+                Playback::Busy
+            } else {
+                Playback::Failed
+            }
+        })?;
+    to_bytes(response.into_body(), MAX_WAV)
+        .await
+        .map_err(|_| Playback::Failed)
+}
+
 // The same bounded, temporary synthesis path serves both sources.
 async fn render_voice(
     app: &App,
@@ -310,19 +333,11 @@ async fn render_voice(
                     return Err(Playback::Cancelled);
                 }
             }
-            match crate::synthesize(app.clone(), voice.clone(), spoken.clone(), None).await {
-                Ok(response) => {
-                    return to_bytes(response.into_body(), MAX_WAV)
-                        .await
-                        .map_err(|_| Playback::Failed)
-                }
-                Err(e) if e.0 == StatusCode::CONFLICT => {
-                    if started.elapsed() >= Duration::from_secs(2) {
-                        return Err(Playback::Busy);
-                    }
+            match synthesize_wav(app, voice.clone(), spoken.clone()).await {
+                Err(Playback::Busy) if started.elapsed() < Duration::from_secs(2) => {
                     sleep(Duration::from_millis(250)).await;
                 }
-                Err(_) => return Err(Playback::Failed),
+                result => return result,
             }
         }
     };
@@ -533,7 +548,7 @@ import sys, json, wave, math, struct
 print('{"loaded":true}',flush=True)
 for line in sys.stdin:
     j=json.loads(line)
-    assert j["text"]=="模拟播报。" and j["speed"] in (1.25, 0.9)
+    assert j["text"] in ("模拟播报。", "欢迎来直播间呀！", "欢迎小雨！", "欢迎小雨、小林！") and j["speed"] in (1.25, 0.9)
     with wave.open(j["out"],"wb") as f:
         f.setparams((1,2,16000,0,"NONE","NONE"))
         f.writeframes(b"".join(struct.pack("<h",int(6000 * math.sin(i*(0.2 if j["speed"]==1.25 else 0.1)))) for i in range(16000)))
@@ -808,12 +823,12 @@ for line in sys.stdin:
         let before = cue().unwrap();
         assert_eq!(before["audio"], true);
         let playback = app.models.playback.lock().await;
-        app.models.viewer_arrived("previous", 1);
-        app.models.viewer_arrived(room, 0);
+        app.models.viewer_arrived("previous", 1, &["小雨"]);
+        app.models.viewer_arrived(room, 0, &["小雨"]);
         assert_eq!(app.models.inner.lock().unwrap().assistant.rows.len(), 1);
-        app.models.viewer_arrived(room, 1);
-        app.models.viewer_arrived(room, 1);
-        app.models.viewer_arrived(room, 2);
+        app.models.viewer_arrived(room, 1, &["小雨"]);
+        app.models.viewer_arrived(room, 1, &["小雨"]);
+        app.models.viewer_arrived(room, 2, &["小雨"]);
         {
             let s = app.models.inner.lock().unwrap();
             let feed = &s.assistant;
@@ -852,7 +867,8 @@ for line in sys.stdin:
                 .assistant
                 .greeting_frame()
                 .is_none());
-            app.models.viewer_arrived(room, if enabled { 4 } else { 3 });
+            app.models
+                .viewer_arrived(room, if enabled { 4 } else { 3 }, &["小雨"]);
             let s = app.models.inner.lock().unwrap();
             assert_eq!(s.assistant.greeting_frame().is_some(), enabled);
         }
@@ -861,7 +877,7 @@ for line in sys.stdin:
             s.assistant.cancel_greeting();
             s.assistant.active.as_mut().unwrap().feedback.animate = false;
         }
-        app.models.viewer_arrived(room, 5);
+        app.models.viewer_arrived(room, 5, &["小雨"]);
         assert!(app
             .models
             .inner
@@ -871,7 +887,7 @@ for line in sys.stdin:
             .greeting_frame()
             .is_none());
         app.models.collection_ended(room);
-        app.models.viewer_arrived(room, 6);
+        app.models.viewer_arrived(room, 6, &["小雨"]);
         assert!(app.models.inner.lock().unwrap().assistant.rows.is_empty());
         Ok(())
     }
@@ -1076,8 +1092,8 @@ for line in sys.stdin:
                 .as_mut()
                 .unwrap()
                 .pending = true;
-            app.models.viewer_arrived("private-run", 1);
-            app.models.viewer_arrived("private-run", 2);
+            app.models.viewer_arrived("private-run", 1, &["小雨"]);
+            app.models.viewer_arrived("private-run", 2, &["小雨"]);
             {
                 let guard = app.models.inner.lock().unwrap();
                 let feed = &guard.assistant;

@@ -221,6 +221,7 @@ async fn voice_save(State(a): State<App>, Json(mut v): Json<Voice>) -> R<Json<Vo
         save(&a.paths.data, "voices.json", &vs).map_err(|_| internal())?;
         db.voices = vs
     }
+    a.models.voice_changed(&v.id);
     schedule_warm(a);
     Ok(Json(v))
 }
@@ -231,6 +232,8 @@ async fn voice_delete(State(a): State<App>, Path(k): Path<String>) -> R<Json<Val
     links::remove(&mut db, &a.paths, &k, None)?;
     save(&a.paths.data, "voices.json", &vs).map_err(|_| internal())?;
     db.voices = vs;
+    drop(db);
+    a.models.voice_changed(&k);
     Ok(Json(json!({"ok":true})))
 }
 async fn refs(State(a): State<App>) -> Json<Vec<Value>> {

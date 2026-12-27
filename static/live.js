@@ -665,6 +665,11 @@ function showWeights(){
  if(instantJoin){
    instantJoin.checked=preferences?.instant_join!==false
    instantJoin.disabled=!preferences
+   const voiceStatus=$('#instantJoinStatus')
+   if(voiceStatus){
+     voiceStatus.textContent=instantJoin.checked?({preparing:'迎宾语音准备中',ready:'迎宾语音就绪',failed:'迎宾语音未就绪'}[task?.instant_voice]||''):''
+     voiceStatus.title=task?.last_welcome_ms!=null?'上次进场到编码 '+task.last_welcome_ms+' 毫秒':''
+   }
  }
  for(const row of weightFields){
    const {key,box,field}=row

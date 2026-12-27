@@ -158,6 +158,7 @@ impl Feedback {
 pub struct Batch {
     id: String,
     ids: Vec<String>,
+    welcomed: Vec<String>,
     pub input: String,
     allowed: Vec<String>,
     feedback: Feedback,
@@ -280,6 +281,7 @@ impl Batch {
         Self {
             id,
             ids: vec!["join-1".into(), "chat-1".into()],
+            welcomed: Vec::new(),
             allowed: vec!["idle".into(), "happy".into(), "wave".into()],
             feedback: Feedback::initial(true),
             can_walk: false,
@@ -322,6 +324,11 @@ impl Batch {
         Self {
             id,
             ids,
+            welcomed: events
+                .iter()
+                .filter(|e| e.welcome_queued)
+                .map(|e| e.id.clone())
+                .collect(),
             input,
             allowed: motions.map(|m| m.id.clone()).collect(),
             feedback,
@@ -417,6 +424,11 @@ impl Batch {
                 action: Action::Walk { x, y },
                 motions: Vec::new(),
             });
+        }
+        // A model can see every new event, including a quick welcome.
+        // Accept follow-ups only when they refer to an unhandled event.
+        if !self.welcomed.is_empty() && d.event_ids.iter().all(|id| self.welcomed.contains(id)) {
+            actions.clear();
         }
         Ok(actions)
     }
@@ -618,6 +630,24 @@ mod tests {
         assert_eq!(cue.len(), 1);
         assert_eq!(cue[0].motions, vec!["happy"]);
         assert!(check(json!([{"kind":"animate","motions":["wave"]}])).is_empty());
+    }
+
+    #[test]
+    fn a_handled_join_does_not_trigger_a_second_welcome_or_hide_a_chat() {
+        let mut batch = Batch::sample(&Session::default());
+        batch.welcomed.push("join-1".into());
+        let response = |id: &str| {
+            batch.validate(
+                &json!({
+                    "batch_id":batch.id,"event_ids":[id],"cancel_pending":[],
+                    "actions":[{"kind":"speak","text":"模拟回复"}]
+                })
+                .to_string(),
+            )
+        };
+        assert!(response("join-1").unwrap().is_empty());
+        assert_eq!(response("chat-1").unwrap().len(), 1);
+        assert!(response("unknown").is_err());
     }
 
     #[test]

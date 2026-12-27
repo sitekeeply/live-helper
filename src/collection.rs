@@ -269,6 +269,8 @@ enum Payload {
 #[derive(Clone, Serialize)]
 struct Event {
     order: usize,
+    #[serde(skip)]
+    welcome_queued: bool,
     kind: Kind,
     nickname: String,
     occurred_at: i64,
@@ -510,6 +512,7 @@ impl Current {
         }
         self.run.events.push_back(Event {
             order: self.run.event_count,
+            welcome_queued: false,
             kind,
             nickname,
             occurred_at,
@@ -539,6 +542,8 @@ pub struct Collector {
 #[derive(Serialize)]
 pub(crate) struct Interaction {
     pub id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub welcome_queued: bool,
     #[serde(rename = "type")]
     kind: Kind,
     viewer: String,
@@ -552,13 +557,18 @@ impl Run {
     }
     // The source has already rejected duplicates and stale frames. Browser
     // polls and audience counters never create a welcome.
-    fn latest_join_after(&self, after: usize) -> Option<usize> {
-        self.events
+    fn arrivals_after(&self, after: usize) -> Option<(usize, Vec<&str>)> {
+        let mut joins = self
+            .events
             .iter()
             .rev()
             .take_while(|e| e.order > after)
-            .find(|e| e.kind == Kind::Join)
-            .map(|e| e.order)
+            .filter(|e| e.kind == Kind::Join)
+            .peekable();
+        let last = joins.peek()?.order;
+        let mut names: Vec<_> = joins.map(|event| event.nickname.as_str()).collect();
+        names.reverse();
+        Some((last, names))
     }
     pub(crate) fn permits_timer(&self) -> bool {
         // A verified "live" browser poll (including an empty one) or the
@@ -588,6 +598,7 @@ impl Run {
             .map(|(i, event)| Interaction {
                 id: format!("event-{}", self.event_count - count + i + 1),
                 kind: event.kind,
+                welcome_queued: event.welcome_queued,
                 viewer: event.nickname.chars().take(40).collect(),
                 text: event.text.as_deref().map(|s| s.chars().take(240).collect()),
             })
@@ -827,8 +838,18 @@ async fn collect(app: App, run_id: String, mut input: Input, mut closed: oneshot
             break;
         }
         if current.run.position() != before {
-            if let Some(order) = current.run.latest_join_after(before) {
-                app.models.viewer_arrived(&run_id, order);
+            if let Some((order, names)) = current.run.arrivals_after(before) {
+                if app.models.viewer_arrived(&run_id, order, &names) {
+                    for event in current
+                        .run
+                        .events
+                        .iter_mut()
+                        .rev()
+                        .take_while(|e| e.order > before)
+                    {
+                        event.welcome_queued = event.kind == Kind::Join;
+                    }
+                }
             }
             app.collector.interactions_changed.notify_one();
         }
@@ -898,6 +919,7 @@ mod tests {
         for i in 50..150 {
             run.events.push_back(Event {
                 order: i + 1,
+                welcome_queued: false,
                 kind: if i == 148 { Kind::Join } else { Kind::Chat },
                 nickname: "示".repeat(45),
                 occurred_at: 1000,
@@ -905,9 +927,11 @@ mod tests {
                 text: (i != 148).then(|| "文".repeat(300)),
             })
         }
-        assert_eq!(run.latest_join_after(148), Some(149));
-        assert_eq!(run.latest_join_after(149), None);
-        assert_eq!(run.latest_join_after(150), None);
+        let (last, names) = run.arrivals_after(148).unwrap();
+        assert_eq!(last, 149);
+        assert_eq!(names, vec!["示".repeat(45)]);
+        assert_eq!(run.arrivals_after(149), None);
+        assert_eq!(run.arrivals_after(150), None);
         let rows = run.interactions(148);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, "event-149");
@@ -1076,7 +1100,7 @@ mod tests {
         run.last_contact_at = 11_999;
         assert_eq!(run.phase_at(11_999), "waiting");
         run.viewer_count = Some(50);
-        assert_eq!(run.latest_join_after(0), None);
+        assert_eq!(run.arrivals_after(0), None);
         run.last_contact_at = 12_000;
         assert_eq!(run.phase_at(12_000), "empty_panel");
         run.page.as_mut().unwrap().input_present = true;
