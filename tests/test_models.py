@@ -1,7 +1,9 @@
 """Loopback model configuration tests. No account, licensed model, or network provider."""
 import contextlib
+import http.client
 import json
 import os
+import select
 import socket
 import subprocess
 import time
@@ -168,6 +170,27 @@ class Models(unittest.TestCase):
         self.api("/device", {"job": "unknown", "ticket": str(uuid.uuid4())}, 409)
         self.assertEqual(self.api(), self.state)
         self.assertFalse(self.store.exists())
+
+    def test_forbidden_post_finishes_a_split_body_and_bounds_the_wait(self):
+        # urllib sends headers and payload separately, with Connection: close.
+        # Closing while the client is still writing can lose the 403 on Windows.
+        data = json.dumps(dict(text="模拟播报", voice_id="missing")).encode()
+        for send_body in (True, False):
+            with self.subTest(send_body=send_body), contextlib.closing(
+                http.client.HTTPConnection(self.host.removeprefix("http://"), timeout=4)
+            ) as conn:
+                conn.putrequest("POST", "/api/models/assistant/speak")
+                conn.putheader("Connection", "close")
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Content-Length", str(len(data)))
+                conn.endheaders()  # Missing X-Live-Helper must still be rejected.
+                if send_body:
+                    self.assertFalse(select.select([conn.sock], [], [], 0.025)[0])
+                    conn.send(data)
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 403)
+                    self.assertIn("detail", json.load(response))
+        self.assertEqual(self.api("/assistant")["rows"], [])
 
     def test_host_origin_and_custom_header(self):
         cmd = dict(self.config(), key=self.keys[0])

@@ -517,6 +517,30 @@ fn wildcard_hosts_are_opt_in() {
     assert!(!host_allowed("user@host", "*"));
 }
 
+const MODEL_COMMAND_LIMIT: usize = 16 * 1024;
+
+async fn forbidden(req: Request, reason: &'static str) -> Response {
+    use axum::body::{to_bytes, HttpBody};
+
+    // A client can send headers and body in separate writes. Closing with
+    // unread bytes can reset the connection before Windows delivers the 403.
+    // Discard only a small, known body. Never invite an Expect upload.
+    if !req.headers().contains_key(axum::http::header::EXPECT)
+        && req
+            .body()
+            .size_hint()
+            .exact()
+            .is_some_and(|n| n > 0 && n <= MODEL_COMMAND_LIMIT as u64)
+    {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(250),
+            to_bytes(req.into_body(), MODEL_COMMAND_LIMIT),
+        )
+        .await;
+    }
+    Fault(StatusCode::FORBIDDEN, reason).into_response()
+}
+
 async fn guard(req: Request, next: Next) -> Response {
     let host = req
         .headers()
@@ -525,7 +549,7 @@ async fn guard(req: Request, next: Next) -> Response {
         .unwrap_or("");
     let configured = env::var("TTS_WB_ALLOWED_HOST").unwrap_or_default();
     if !host_allowed(host, &configured) {
-        return Fault(StatusCode::FORBIDDEN, "请使用主机 IP 或已配置的主机名访问").into_response();
+        return forbidden(req, "请使用主机 IP 或已配置的主机名访问").await;
     }
     if !matches!(
         *req.method(),
@@ -538,7 +562,7 @@ async fn guard(req: Request, next: Next) -> Response {
                     .is_some_and(|a| a.as_str().eq_ignore_ascii_case(host))
         })
     }) {
-        return Fault(StatusCode::FORBIDDEN, "不允许跨来源写入").into_response();
+        return forbidden(req, "不允许跨来源写入").await;
     }
     if req.uri().path().starts_with("/api/models") {
         // Do not inherit a wildcard hostname for secret-bearing operations.
@@ -554,7 +578,7 @@ async fn guard(req: Request, next: Next) -> Response {
                 .get("sec-fetch-site")
                 .is_some_and(|v| v == "cross-site")
         {
-            return Fault(StatusCode::FORBIDDEN, "请使用受信任的模型管理地址").into_response();
+            return forbidden(req, "请使用受信任的模型管理地址").await;
         }
         if req.method() == axum::http::Method::POST
             && req
@@ -562,7 +586,7 @@ async fn guard(req: Request, next: Next) -> Response {
                 .get("x-live-helper")
                 .is_none_or(|v| v != "models")
         {
-            return Fault(StatusCode::FORBIDDEN, "请从模型接入面板操作").into_response();
+            return forbidden(req, "请从模型接入面板操作").await;
         }
     }
     let stream = req.uri().path() == "/stream.m3u8" || req.uri().path().starts_with("/stream/");
@@ -572,7 +596,7 @@ async fn guard(req: Request, next: Next) -> Response {
             .get("sec-fetch-site")
             .is_some_and(|v| v == "cross-site")
     {
-        return Fault(StatusCode::FORBIDDEN, "请从受信任的直播机读取媒体源").into_response();
+        return forbidden(req, "请从受信任的直播机读取媒体源").await;
     }
     let private = stream || req.uri().path().starts_with("/api/");
     let atlas = req.uri().path().starts_with("/api/models/pets/atlas/");
@@ -809,7 +833,7 @@ async fn serve(
                 .route("/action", post(models::action))
                 .route("/cancel", post(models::cancel))
                 .route("/device", post(models::device))
-                .layer(DefaultBodyLimit::max(16 * 1024)),
+                .layer(DefaultBodyLimit::max(MODEL_COMMAND_LIMIT)),
         )
         .route("/api/collection/room", get(collection::room))
         .route("/api/collection/check", post(collection::check))
