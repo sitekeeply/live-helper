@@ -9,7 +9,7 @@ use super::{
     bad, conflict,
     decision::{Action, Feedback, Proposal, Stage},
     id, internal,
-    pets::Canvas,
+    pets::{Canvas, View, Views},
     App, Batch, Failure, Models, Operation, Outcome, Request, Runtime, R,
 };
 use axum::{extract::State, Json};
@@ -20,7 +20,14 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::{sleep, timeout, Instant},
 };
-use walking::Walk;
+use walking::{Movement, Walk};
+
+#[cfg(unix)]
+impl Runtime {
+    pub(super) fn restart_view(&mut self, view: View) {
+        self.stream.power_changed(view, &mut self.assistant.output);
+    }
+}
 
 const MAX_ROWS: usize = crate::collection::DISPLAY_LIMIT;
 const TURN_TIMEOUT: Duration = Duration::from_secs(75);
@@ -79,8 +86,7 @@ pub(super) struct Feed {
     sequence: u64,
     displayed: Option<Instant>,
     queued: usize,
-    walk: Option<Walk>,
-    next_roam: Option<Instant>,
+    movement: Views<Movement>,
 }
 struct Active {
     id: String,
@@ -150,7 +156,7 @@ impl Feed {
     fn cue_row_mut(&mut self) -> Option<&mut Row> {
         self.rows.iter_mut().find(|row| !row.instant_join)
     }
-    fn stage(&self, canvas: Canvas, pet: &str) -> Stage {
+    fn stage(&self, view: View, canvas: Canvas, pet: &str) -> Stage {
         // Only successful public actions from the current pet. No utterances,
         // audience identifiers or manual preview events enter this summary.
         let recent = self
@@ -164,7 +170,7 @@ impl Feed {
             })
             .collect();
         Stage {
-            position: canvas.relative(self.position(canvas)),
+            position: canvas.relative(self.movement[view].position(canvas)),
             primary: None,
             join_gesture: None,
             recent,
@@ -179,19 +185,31 @@ impl Feed {
     fn owns(&self, token: &str) -> bool {
         self.active.as_ref().is_some_and(|a| a.id == token)
     }
-    fn position(&self, canvas: Canvas) -> [u32; 2] {
-        self.walk
-            .as_ref()
-            .map_or([canvas.x, canvas.y], Walk::position)
+    fn manual_walking(&self) -> bool {
+        View::ALL.into_iter().any(|v| {
+            self.movement[v]
+                .walk
+                .as_ref()
+                .is_some_and(Walk::manual_in_progress)
+        })
     }
-    pub(super) fn reset_walk(&mut self) {
-        self.next_roam = None;
-        if self.walk.take().is_some()
+    pub(super) fn reset_view(&mut self, view: View) {
+        let moved = self.movement[view].walk.is_some();
+        self.movement[view] = Movement::default();
+        if moved
+            && View::ALL
+                .into_iter()
+                .all(|v| self.movement[v].walk.is_none())
             && self
                 .cue_row()
                 .is_some_and(|row| matches!(row.action, Action::Walk { .. }))
         {
             self.displayed = None;
+        }
+    }
+    pub(super) fn reset_walk(&mut self) {
+        for view in View::ALL {
+            self.reset_view(view);
         }
     }
     pub(super) fn stream_changed(&mut self) {
@@ -327,16 +345,29 @@ impl Feed {
         match &action {
             Action::Animate { action } => gestures.insert(0, action.clone()),
             Action::Walk { x, y } => {
-                let canvas = pet.canvas().unwrap_or_default();
-                if self.walk.as_ref().is_some_and(Walk::manual_in_progress) {
+                if self.manual_walking() {
                     return Duration::ZERO;
                 }
-                let Some(walk) = Walk::new(canvas, self.position(canvas), *x, *y, pet.captions())
-                else {
+                for view in View::ALL {
+                    if !pet.enabled(view) && (pet.stream_enabled() || view != View::Landscape) {
+                        continue;
+                    }
+                    let canvas = pet.canvas_for(view);
+                    let movement = &mut self.movement[view];
+                    if let Some(walk) = Walk::new(
+                        canvas,
+                        movement.position(canvas),
+                        *x,
+                        *y,
+                        pet.captions_for(view),
+                    ) {
+                        minimum = minimum.max(Duration::from_millis(walk.duration_ms));
+                        movement.walk = Some(walk);
+                    }
+                }
+                if minimum.is_zero() {
                     return Duration::ZERO;
-                };
-                minimum = Duration::from_millis(walk.duration_ms);
-                self.walk = Some(walk);
+                }
                 labels.push(format!("行走至 X {}% · Y {}%", x, y));
             }
             _ => {}
@@ -415,7 +446,7 @@ impl Models {
                 "instant_voice":if obs::welcome::enabled(s) {feed.welcome.status()} else {"off"},
                 "last_welcome_ms":feed.welcome.latency_ms(),
                 "timer_in_ms":feed.clock.remaining(Instant::now(),s.pets.timing().interval).as_millis(),
-                "obs":a.obs,"voice_id":a.voice_id,"voice_version":a.voice_version,"feedback":a.feedback,"feedback_version":a.feedback_version,"walk":feed.walk.as_ref().map(Walk::snapshot),"skipped":a.skipped,"queued":feed.queued,
+                "obs":a.obs,"voice_id":a.voice_id,"voice_version":a.voice_version,"feedback":a.feedback,"feedback_version":a.feedback_version,"walk":feed.movement[s.pets.stage_view()].walk.as_ref().map(Walk::snapshot),"skipped":a.skipped,"queued":feed.queued,
                 "display":feed.displayed.map(|start| {
                     let elapsed = start.elapsed();
                     let row = feed.cue_row();
@@ -453,7 +484,7 @@ impl Models {
         };
         json!({"revision":s.revision,"provider":provider.map(|p|p.id),"name":provider.map(|p|p.name),
             "model":model,"ready":ready,"hint":hint,"active":active,"notice":feed.notice,"obs":obs::stream_status(s),
-            "canvas":s.pets.canvas().unwrap_or_default(),"has_gestures":s.pets.has_gestures(),
+            "canvas":s.pets.canvas().unwrap_or_default(),"portrait_canvas":s.pets.canvas_for(View::Portrait),"has_gestures":s.pets.has_gestures(),
             "interval":s.pets.timing().interval,"gap_ms":s.pets.timing().gap_ms,"pet_revision":s.pets.revision(),"max_events":crate::collection::ASSISTANT_WINDOW,"preferences_revision":s.preferences.revision(),"rows":feed.rows})
     }
 }
@@ -709,7 +740,8 @@ async fn listen(
             let s = &mut *s;
             let encoder = s.assistant.output.online();
             let interval = s.pets.timing().interval;
-            let canvas = s.pets.canvas().unwrap_or_default();
+            let view = s.pets.stage_view();
+            let canvas = s.pets.canvas_for(view);
             let has_gestures = s.pets.has_gestures();
             let weights = s.preferences.feedback_weights();
             let a = s
@@ -759,7 +791,7 @@ async fn listen(
             a.name = s.preferences.name().to_owned();
             let prompt = s.preferences.role_text();
             let (obs, version) = (a.obs, a.feedback_version);
-            let mut stage = s.assistant.stage(canvas, s.pets.selected());
+            let mut stage = s.assistant.stage(view, canvas, s.pets.selected());
             feedback.walk = draw.walk;
             stage.join_gesture = s.assistant.greeted_in(cursor - events.len(), cursor);
             stage.primary = Some(
@@ -1005,13 +1037,18 @@ mod tests {
         );
         assert!(row.motion_at(duration).is_none());
         assert_eq!(row.label.as_deref(), Some("挥手 → 开心"));
-        let summary = feed.stage(Canvas::default(), pets.selected()).recent;
+        let summary = feed
+            .stage(View::Landscape, Canvas::default(), pets.selected())
+            .recent;
         assert_eq!(
             summary[0],
             json!({"type":"speak","motions":["wave","happy"]})
         );
         assert!(!format!("{summary:?}").contains("private-test-text"));
-        assert!(feed.stage(Canvas::default(), "another").recent.is_empty());
+        assert!(feed
+            .stage(View::Landscape, Canvas::default(), "another")
+            .recent
+            .is_empty());
         feed.pet_changed();
         assert!(feed.rows[0].motion_at(Duration::ZERO).is_none());
         assert!(feed.displayed.is_some());
@@ -1225,22 +1262,22 @@ mod tests {
             ..Default::default()
         };
         let mut feed = Feed::default();
-        let home = feed.position(c);
+        let home = feed.movement[View::Landscape].position(c);
         assert_eq!(home, [540, 240]);
         let mut walk = Walk::new(c, home, 100, 100, &[]).unwrap();
         assert_eq!(walk.to, [830, 330]);
         assert_eq!(c.relative(walk.to), Some([100, 100]));
         assert!(walk.duration_ms >= 600 && walk.duration_ms <= 8000);
         walk.start -= Duration::from_millis(walk.duration_ms);
-        feed.walk = Some(walk);
-        assert!(Walk::new(c, feed.position(c), 100, 100, &[]).is_none());
-        let next = Walk::new(c, feed.position(c), 0, 0, &[]).unwrap();
+        feed.movement[View::Landscape].walk = Some(walk);
+        assert!(Walk::new(c, feed.movement[View::Landscape].position(c), 100, 100, &[]).is_none());
+        let next = Walk::new(c, feed.movement[View::Landscape].position(c), 0, 0, &[]).unwrap();
         assert_eq!(next.from, [830, 330]);
         assert_eq!(next.to, [510, 180]);
         assert!(Walk::new(c, home, 200, 0, &[]).is_none());
         assert!(Walk::new(Canvas::default(), home, 50, 50, &[]).is_none());
         feed.reset_walk();
-        assert_eq!(feed.position(c), home);
+        assert_eq!(feed.movement[View::Landscape].position(c), home);
     }
     #[test]
     fn switches_invalidate_old_results_and_skip_paused_events() {

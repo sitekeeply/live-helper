@@ -85,6 +85,22 @@ globalThis.checkOverlay=async()=>{
     check(frame.offsetLeft===6,'alignment leaves the box in place')
   }
   {
+    const column={...title,vertical:true,rect:{x:0,y:0,width:66,height:320},font_size:44}
+    for(const align of ['left','center','right']){
+      window.streamFrame(layout,null,null,null,[{...column,align}])
+      const frame=stage.querySelector('.fixed-caption'),run=frame.firstElementChild
+      const top=run.offsetTop,bottom=frame.clientHeight-run.offsetHeight-top
+      check(frame.style.writingMode==='vertical-rl'&&run.offsetWidth<=66,'vertical title fits')
+      check(align==='left'?top===5:align==='right'?bottom===5:Math.abs(top-bottom)<=1,'vertical alignment '+align)
+    }
+    const long={...column,text:'模拟竖排文字'.repeat(3)}
+    window.streamFrame(layout,null,null,null,[long])
+    const frame=stage.querySelector('.fixed-caption')
+    check(frame.firstChild.offsetHeight<=311&&frame.firstChild.offsetHeight>300,'fit by column height')
+    window.streamFrame(layout,null,null,null,[{...long,vertical:false}])
+    check(frame.style.writingMode==='horizontal-tb'&&frame.firstChild.offsetWidth<=57,'reset writing mode')
+  }
+  {
     const style={fill:'hollow',width:3,stroke:'#00fded',direction:'diagonal',end_color:'#ff71ed',shade:'glow'}
     const text='<img src=unsafe> 模拟字幕'
     const draw=(s,effect='still')=>{

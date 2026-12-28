@@ -1,8 +1,8 @@
-//! The video encoder advances a single path. Idle motion never invokes a
-//! model, produces a chat row, or blocks a higher-priority interaction.
+//! Paths are local to each canvas. Idle motion never invokes a model,
+//! produces a chat row, or blocks a higher-priority interaction.
 #[cfg(unix)]
 use super::Duration;
-use super::{Canvas, Feed, Instant};
+use super::{Canvas, Feed, Instant, View};
 use crate::models::pets::captions::{self, Caption, Route};
 use serde_json::{json, Value};
 
@@ -132,21 +132,39 @@ impl Walk {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Movement {
+    pub(super) walk: Option<Walk>,
+    #[cfg(unix)]
+    pub(super) next_roam: Option<Instant>,
+}
+
+impl Movement {
+    pub(super) fn position(&self, canvas: Canvas) -> [u32; 2] {
+        self.walk
+            .as_ref()
+            .map_or([canvas.x, canvas.y], Walk::position)
+    }
+}
+
 impl Feed {
-    // Apply new obstacles and movement together before the next frame.
-    pub(in crate::models) fn reroute(&mut self, canvas: Canvas, lines: &[Caption]) {
-        self.next_roam = None;
-        let Some(w) = self.walk.as_ref() else {
+    pub(in crate::models) fn reroute(&mut self, view: View, canvas: Canvas, lines: &[Caption]) {
+        let movement = &mut self.movement[view];
+        #[cfg(unix)]
+        {
+            movement.next_roam = None;
+        }
+        let Some(w) = movement.walk.as_ref() else {
             return;
         };
         let at = w.position();
         if !captions::safe(canvas, lines, at) {
-            self.reset_walk();
+            self.reset_view(view);
         } else if at != w.to {
             if let Some(next) = Walk::between(canvas, at, w.to, w.source, lines) {
-                self.walk = Some(next);
+                movement.walk = Some(next);
             } else {
-                let w = self.walk.as_mut().unwrap();
+                let w = movement.walk.as_mut().unwrap();
                 w.from = at;
                 w.to = at;
                 w.duration_ms = 0;
@@ -155,7 +173,7 @@ impl Feed {
     }
 }
 #[cfg(unix)]
-impl Feed {
+impl Movement {
     pub(super) fn park(&mut self) {
         if let Some(w) = &mut self.walk {
             w.to = w.position();
@@ -186,9 +204,18 @@ impl Feed {
         }
         None
     }
+}
+#[cfg(unix)]
+impl Feed {
+    pub(super) fn park(&mut self) {
+        for view in View::ALL {
+            self.movement[view].park();
+        }
+    }
 
     pub(super) fn stream_walk(
         &mut self,
+        view: View,
         canvas: Canvas,
         manual_pose: bool,
         lines: &[Caption],
@@ -206,32 +233,34 @@ impl Feed {
             && self.queued == 0
             && !self.output.preparing()
             && !self.output.manual_busy();
+        let movement = &mut self.movement[view];
         if !idle {
-            if self
+            if movement
                 .walk
                 .as_ref()
                 .is_some_and(|w| w.source == Source::Free && w.moving())
             {
-                self.park();
+                movement.park();
             }
-        } else if self.walk.as_ref().is_none_or(|w| !w.moving()) {
+        } else if movement.walk.as_ref().is_none_or(|w| !w.moving()) {
             let now = Instant::now();
-            let due = self
+            let due = movement
                 .next_roam
                 .get_or_insert_with(|| now + Duration::from_secs(2));
             if now >= *due {
                 if let Some(route) =
-                    Walk::wander(canvas, self.position(canvas), Source::Free, lines)
+                    Walk::wander(canvas, movement.position(canvas), Source::Free, lines)
                 {
-                    self.walk = Some(route);
+                    movement.walk = Some(route);
                 }
-                let stride = self.walk.as_ref().map_or(0, |w| w.duration_ms);
+                let stride = movement.walk.as_ref().map_or(0, |w| w.duration_ms);
                 let rest = 5 + u64::from(uuid::Uuid::new_v4().as_bytes()[0] % 6);
-                self.next_roam =
+                movement.next_roam =
                     Some(now + Duration::from_millis(stride) + Duration::from_secs(rest));
             }
         }
-        self.walk
+        movement
+            .walk
             .as_ref()
             .filter(|w| permitted || w.source == Source::Manual)
             .map(Walk::snapshot)
@@ -282,34 +311,114 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(feed.stream_walk(canvas, false, &[]).is_null());
-        assert!(feed.next_roam.is_none());
+        assert!(feed
+            .stream_walk(View::Landscape, canvas, false, &[])
+            .is_null());
+        assert!(feed.movement[View::Landscape].next_roam.is_none());
         canvas.free_walk = true;
-        assert!(feed.stream_walk(canvas, false, &[]).is_null());
-        feed.next_roam = Some(Instant::now());
-        assert!(feed.stream_walk(canvas, true, &[]).is_null());
-        let path = feed.stream_walk(canvas, false, &[]);
+        assert!(feed
+            .stream_walk(View::Landscape, canvas, false, &[])
+            .is_null());
+        feed.movement[View::Landscape].next_roam = Some(Instant::now());
+        assert!(feed
+            .stream_walk(View::Landscape, canvas, true, &[])
+            .is_null());
+        let path = feed.stream_walk(View::Landscape, canvas, false, &[]);
         assert_eq!(path["from"], json!([60, 100]));
         assert_ne!(path["from"], path["to"]);
         assert!(path["to"][0].as_u64().unwrap() <= 420);
         assert_eq!(path["to"][1], 100);
-        let w = feed.walk.as_mut().unwrap();
+        let w = feed.movement[View::Landscape].walk.as_mut().unwrap();
         w.start -= Duration::from_millis(w.duration_ms / 2);
         feed.displayed = Some(Instant::now());
-        let parked = feed.stream_walk(canvas, false, &[]);
+        let parked = feed.stream_walk(View::Landscape, canvas, false, &[]);
         assert_eq!(parked["duration_ms"], 0);
         assert_ne!(parked["position"], path["to"]);
         feed.displayed = None;
-        let duration = feed.manual_motion(canvas, "walk", &[]).unwrap();
-        let next = feed.stream_walk(canvas, false, &[]);
+        let duration = feed.movement[View::Landscape]
+            .manual_motion(canvas, "walk", &[])
+            .unwrap();
+        let next = feed.stream_walk(View::Landscape, canvas, false, &[]);
         assert_eq!(next["from"], parked["position"]);
         assert_eq!(next["manual"], true);
         assert!(duration >= Duration::from_millis(600));
-        assert!(feed.manual_motion(canvas, "wave", &[]).is_none());
-        assert!(!feed.walk.as_ref().unwrap().moving());
+        assert!(feed.movement[View::Landscape]
+            .manual_motion(canvas, "wave", &[])
+            .is_none());
+        assert!(!feed.movement[View::Landscape]
+            .walk
+            .as_ref()
+            .unwrap()
+            .moving());
         assert!(feed.rows.is_empty());
         feed.stream_changed();
-        assert!(feed.walk.is_none() && feed.next_roam.is_none());
+        assert!(
+            feed.movement[View::Landscape].walk.is_none()
+                && feed.movement[View::Landscape].next_roam.is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn one_walk_decision_follows_each_layout_and_its_own_obstacles() -> anyhow::Result<()> {
+        use crate::models::{
+            assistant::{obs::tests::fixture, Action},
+            pets,
+        };
+        use axum::{extract::State, Json};
+        let (app, _temp) = fixture()?;
+        let revision = || app.models.inner.lock().unwrap().pets.revision().to_owned();
+        for (view, width, height, x, y, size, obstacle) in [
+            ("landscape", 640, 360, 0, 148, 64, [174, 115, 230, 70]),
+            ("portrait", 360, 640, 0, 296, 48, [96, 280, 115, 94]),
+        ] {
+            let [left, top, w, h] = obstacle;
+            let layout = serde_json::from_value(json!({
+                "revision":revision(),"view":view,
+                "canvas":{"width":width, "height":height, "x":x, "y":y, "size":size, "color":"green",
+                    "walk_area":{"x":0,"y":0,"width":width,"height":height}},
+                "captions":[{"text":"模拟障碍","rect":{"x":left,"y":top,"width":w,"height":h},
+                    "enabled":true,"font_size":22,"color":"#ffffff","background":"dark","effect":"still","seconds":2}]
+            }))?;
+            let _ = pets::arrange(State(app.clone()), Json(layout))
+                .await
+                .map_err(|_| anyhow::anyhow!("layout rejected"))?;
+            let cmd =
+                serde_json::from_value(json!({"revision":revision(),"view":view,"enabled":true}))?;
+            let _ = pets::stream(State(app.clone()), Json(cmd))
+                .await
+                .map_err(|_| anyhow::anyhow!("power rejected"))?;
+        }
+        {
+            let mut guard = app.models.inner.lock().unwrap();
+            let s = &mut *guard;
+            let duration = s
+                .assistant
+                .publish(Action::Walk { x: 100, y: 50 }, &s.pets, 0);
+            assert_eq!(s.assistant.rows.len(), 1);
+            let mut longest = 0;
+            for view in View::ALL {
+                let w = s.assistant.movement[view].walk.as_ref().unwrap();
+                let c = s.pets.canvas_for(view);
+                assert_eq!(w.from, [c.x, c.y]);
+                assert_eq!(w.to, [c.width - c.size, c.y]);
+                assert!(w.route.points.len() >= 4);
+                for ms in 0..=w.duration_ms {
+                    assert!(captions::safe(c, s.pets.captions_for(view), w.at(ms).0));
+                }
+                longest = longest.max(w.duration_ms);
+            }
+            assert_eq!(duration, Duration::from_millis(longest));
+        }
+        let cmd = serde_json::from_value(json!({"revision":revision(),"enabled":false}))?;
+        let _ = pets::stream(State(app.clone()), Json(cmd))
+            .await
+            .map_err(|_| anyhow::anyhow!("landscape not disabled"))?;
+        let guard = app.models.inner.lock().unwrap();
+        assert_eq!(guard.pets.stage_view(), View::Portrait);
+        assert!(guard.assistant.movement[View::Landscape].walk.is_none());
+        assert!(guard.assistant.movement[View::Portrait].walk.is_some());
+        assert!(guard.assistant.displayed.is_some());
+        Ok(())
     }
 
     #[test]
@@ -339,12 +448,10 @@ mod tests {
                 assert!(captions::safe(c, &lines, w.at(i).0));
             }
         };
-        let mut feed = Feed {
-            walk: Walk::new(c, start, 100, 50, &[]),
-            ..Default::default()
-        };
-        feed.reroute(c, &lines);
-        let detour = feed.walk.as_ref().unwrap();
+        let mut feed = Feed::default();
+        feed.movement[View::Landscape].walk = Walk::new(c, start, 100, 50, &[]);
+        feed.reroute(View::Landscape, c, &lines);
+        let detour = feed.movement[View::Landscape].walk.as_ref().unwrap();
         assert!(detour.route.points.len() >= 4);
         check(detour);
         check(&Walk::new(c, start, 100, 50, &lines).unwrap());
@@ -356,9 +463,9 @@ mod tests {
         // A newly enabled frame over a parked pet returns it to safe home.
         let mut parked = Walk::new(c, start, 45, 50, &[]).unwrap();
         parked.start -= Duration::from_millis(parked.duration_ms);
-        feed.walk = Some(parked);
-        feed.reroute(c, &lines);
-        assert!(feed.walk.is_none());
-        assert_eq!(feed.position(c), start);
+        feed.movement[View::Landscape].walk = Some(parked);
+        feed.reroute(View::Landscape, c, &lines);
+        assert!(feed.movement[View::Landscape].walk.is_none());
+        assert_eq!(feed.movement[View::Landscape].position(c), start);
     }
 }

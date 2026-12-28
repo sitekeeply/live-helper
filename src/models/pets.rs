@@ -1,6 +1,7 @@
 //! Data-only pet packs. No archive member is ever extracted to a path, run,
 //! or passed to a model. The model sees only the active action vocabulary.
 pub(crate) mod captions;
+mod layout;
 use super::{bad, conflict, id, internal, App, Runtime, R};
 use axum::{
     body::Bytes,
@@ -10,6 +11,8 @@ use axum::{
     Json,
 };
 use captions::Caption;
+use layout::Portrait;
+pub(super) use layout::{View, Views};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -325,6 +328,9 @@ impl Canvas {
 #[serde(deny_unknown_fields)]
 pub struct Arrange {
     revision: String,
+    #[serde(default)]
+    view: View,
+    stream_id: Option<String>,
     canvas: Canvas,
     captions: Option<Vec<Caption>>,
 }
@@ -333,21 +339,42 @@ pub async fn arrange(State(app): State<App>, Json(cmd): Json<Arrange>) -> R<Json
     let mut state = app.models.inner.lock().map_err(|_| internal())?;
     state.pets.writable(&cmd.revision)?;
     let mut store = state.pets.saved.clone();
-    let old = state.pets.canvas().unwrap_or_default();
+    let view = cmd.view;
+    let old = state.pets.canvas_for(view);
     let next = cmd.canvas;
-    store.canvas = Some(next);
-    if let Some(lines) = cmd.captions {
-        store.captions = lines;
+    let (name, lines) = match view {
+        View::Landscape => {
+            store.canvas = Some(next);
+            (&mut store.stream_id, &mut store.captions)
+        }
+        View::Portrait => {
+            store.portrait.canvas = next;
+            (&mut store.portrait.stream_id, &mut store.portrait.captions)
+        }
+    };
+    if let Some(id) = cmd.stream_id {
+        *name = id;
     }
-    let zones_changed = captions::zones(&store.captions).ne(captions::zones(state.pets.captions()));
+    if let Some(captions) = cmd.captions {
+        *lines = captions;
+    }
+    #[cfg(unix)]
+    let renamed = name != state.pets.stream_id(view);
+    let zones_changed = captions::zones(lines).ne(captions::zones(state.pets.captions_for(view)));
     let result = commit(&mut state, store)?;
     if (old.x, old.y, old.size, old.walk_area, old.free_walk)
         != (next.x, next.y, next.size, next.walk_area, next.free_walk)
     {
-        state.assistant.reset_walk();
+        state.assistant.reset_view(view);
     } else if zones_changed {
         let s = &mut *state;
-        s.assistant.reroute(next, s.pets.captions());
+        s.assistant.reroute(view, next, s.pets.captions_for(view));
+    }
+    #[cfg(unix)]
+    if state.pets.enabled(view)
+        && (renamed || (old.width, old.height, old.fps) != (next.width, next.height, next.fps))
+    {
+        state.restart_view(view);
     }
     Ok(result)
 }
@@ -360,6 +387,10 @@ struct Store {
     timing: Timing,
     #[serde(default)]
     stream_enabled: bool,
+    #[serde(default = "layout::landscape_id")]
+    stream_id: String,
+    #[serde(default)]
+    portrait: Portrait,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     captions: Vec<Caption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -372,6 +403,8 @@ impl Default for Store {
             pets: vec![Pet::builtin()],
             timing: Timing::default(),
             stream_enabled: false,
+            stream_id: layout::landscape_id(),
+            portrait: Portrait::default(),
             captions: Vec::new(),
             canvas: None,
         }
@@ -380,6 +413,7 @@ impl Default for Store {
 impl Store {
     fn validate(&self) -> R<()> {
         self.timing.validate()?;
+        self.validate_outputs()?;
         captions::validate(self.canvas.unwrap_or_default(), &self.captions)?;
         if let Some(canvas) = self.canvas {
             canvas.validate()?;
@@ -409,7 +443,7 @@ pub(super) struct Library {
     saved: Store,
     revision: String,
     render_version: u64,
-    caption_version: u64,
+    caption_version: Views<u64>,
     poster: std::sync::Arc<tokio::sync::OnceCell<Bytes>>,
     strips: std::sync::Arc<tokio::sync::OnceCell<Vec<Bytes>>>,
     blocked: bool,
@@ -439,7 +473,7 @@ impl Library {
             blocked: contents.is_none(),
             saved: contents.unwrap_or_default(),
             render_version: 0,
-            caption_version: 0,
+            caption_version: Views::default(),
             revision: id(),
             poster: Default::default(),
             strips: Default::default(),
@@ -467,15 +501,12 @@ impl Library {
     pub(super) fn canvas(&self) -> Option<Canvas> {
         self.saved.canvas
     }
-    pub(super) fn captions(&self) -> &[Caption] {
-        &self.saved.captions
-    }
     #[cfg(unix)]
-    pub(super) fn caption_version(&self) -> u64 {
-        self.caption_version
+    pub(super) fn caption_version(&self, view: View) -> u64 {
+        self.caption_version[view]
     }
     pub(super) fn stream_enabled(&self) -> bool {
-        self.saved.stream_enabled
+        View::ALL.into_iter().any(|v| self.enabled(v))
     }
     #[cfg(unix)]
     pub(super) fn render_version(&self) -> u64 {
@@ -519,8 +550,9 @@ impl Library {
             .map(|p| json!({"id":p.id,"name":p.manifest.name}))
             .collect::<Vec<_>>();
         json!({"revision":self.revision,"blocked":self.blocked,"pets":pets,"selected":self.selected(),
-            "manifest":self.current().manifest,"timing":self.timing(),"stream_enabled":self.stream_enabled(),
-            "captions":self.captions(),"canvas":self.canvas().unwrap_or_default(),"canvas_default":Canvas::default(),"fps_options":OUTPUT_RATES})
+            "manifest":self.current().manifest,"timing":self.timing(),"stream_enabled":self.saved.stream_enabled,
+            "stream_id":self.saved.stream_id,"portrait":self.saved.portrait,"portrait_default": Portrait::default().canvas,
+            "captions":self.saved.captions,"canvas":self.canvas().unwrap_or_default(),"canvas_default":Canvas::default(),"fps_options":OUTPUT_RATES})
     }
     fn writable(&self, revision: &str) -> R<()> {
         if self.blocked {
@@ -549,8 +581,10 @@ impl Library {
         if self.saved.selected != store.selected {
             self.strips = Default::default();
         }
-        if self.saved.captions != store.captions {
-            self.caption_version += 1;
+        for view in View::ALL {
+            if self.saved.lines(view) != store.lines(view) {
+                self.caption_version[view] += 1;
+            }
         }
         self.saved = store;
         self.revision = id();
@@ -759,6 +793,8 @@ fn commit(s: &mut Runtime, store: Store) -> R<Json<Value>> {
 #[serde(deny_unknown_fields)]
 pub struct Stream {
     revision: String,
+    #[serde(default)]
+    view: View,
     enabled: bool,
 }
 
@@ -768,17 +804,25 @@ pub async fn stream(State(app): State<App>, Json(cmd): Json<Stream>) -> R<Json<V
     }
     let mut s = app.models.inner.lock().map_err(|_| internal())?;
     s.pets.writable(&cmd.revision)?;
-    if cmd.enabled == s.pets.stream_enabled() {
+    if cmd.enabled == s.pets.enabled(cmd.view) {
         return Ok(Json(s.pets.view()));
     }
+    let was_on = s.pets.stream_enabled();
     let mut store = s.pets.saved.clone();
-    store.stream_enabled = cmd.enabled;
+    match cmd.view {
+        View::Landscape => store.stream_enabled = cmd.enabled,
+        View::Portrait => store.portrait.stream_enabled = cmd.enabled,
+    }
     let result = commit(&mut s, store)?;
-    // Publish only after the durable write. Drop access to old segments and
-    // clips synchronously, even for a rapid off/on or a failed startup.
+    // Revoke only this view's old segments after the durable write. Keep the
+    // shared voice, gestures and assistant turn alive on the other output.
+    if was_on != s.pets.stream_enabled() {
+        s.assistant.stream_changed();
+    } else {
+        s.assistant.reset_view(cmd.view);
+    }
     #[cfg(unix)]
-    s.stream.power_changed();
-    s.assistant.stream_changed();
+    s.restart_view(cmd.view);
     Ok(result)
 }
 
@@ -805,14 +849,9 @@ pub async fn play(State(app): State<App>, Json(cmd): Json<Play>) -> R<Json<Value
         .action(&cmd.action)
         .ok_or_else(|| bad("当前宠物没有这个动作"))?;
     #[cfg(unix)]
-    let duration = s.stream.play(
-        &mut s.assistant,
-        cmd.action.clone(),
-        duration,
-        s.pets.render_version(),
-        s.pets.canvas().unwrap_or_default(),
-        s.pets.captions(),
-    )?;
+    let duration = s
+        .stream
+        .play(&mut s.assistant, cmd.action.clone(), duration, &s.pets)?;
     Ok(Json(
         json!({"action":cmd.action,"duration_ms":duration.as_millis()}),
     ))

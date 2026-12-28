@@ -221,6 +221,7 @@ window.installLivePet = (root,icon,onChange,remember,savePreferences) => {
    message.classList.toggle('error',error)
    if(text&&!error)noticeTimer=setTimeout(()=>hint(),2400)
  }
+ const streamEnabled=()=>data?.stream_enabled||data?.portrait?.stream_enabled
  function controls(){
    const locked=!data || data.blocked || saving || loading
    for(const el of [picker,$('#petImport'),$('#petEdit')]){
@@ -232,7 +233,7 @@ window.installLivePet = (root,icon,onChange,remember,savePreferences) => {
    $('#petRate').disabled=locked
    for(const el of [$('#petTimingSave'),$('#petEditSave'),...root.querySelectorAll('.pet-dialog [data-pet-close]')])el.disabled=saving
    const stream=lastState?.obs
-   const ready=data?.stream_enabled&&stream?.status==='running'&&stream.enabled!==false
+   const ready=streamEnabled()&&stream?.status==='running'&&stream.enabled!==false
    const currentAction=sent||stream?.manual_action||(stream?.walking&&'walk')||
      (lastState?.active?.obs&&lastState.active.display&&lastState.active.feedback?.animate!==false&&
        lastState.active.display.gesture)||'idle'
@@ -269,7 +270,7 @@ window.installLivePet = (root,icon,onChange,remember,savePreferences) => {
  })
  const {cat,canvas,play,draw}=player
  async function sendMotion(motion){
-   if(sending||!data?.stream_enabled)return
+   if(sending||!streamEnabled())return
    sending=true
    controls()
    hint()
@@ -666,14 +667,14 @@ window.installLivePet = (root,icon,onChange,remember,savePreferences) => {
     controls()
  }
  refresh()
- async function setStream(enabled,revision){
-    const value=await api('/stream',{enabled},revision)
+ async function setStream(enabled,revision,view='landscape'){
+    const value=await api('/stream',{enabled,view},revision)
     install(value)
     onChange()
     return value
  }
- async function arrange(canvas,revision,captions){
-    const value=await api('/canvas',{canvas,captions},revision)
+ async function arrange(canvas,revision,captions,view,stream_id){
+    const value=await api('/canvas',{canvas,captions,view,stream_id},revision)
     install(value)
     onChange()
     return value

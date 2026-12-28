@@ -69,7 +69,11 @@ function sparkle(run,opts){
   }
 }
 const paint=(frame,line)=>{
+  // Writing mode sets the flex and padding axes. The pet still avoids the
+  // original physical rectangle regardless of the direction of the text.
+  const vertical=!!line.vertical
   const {width:w,height:h}=line.rect
+  const span=vertical?h:w,cross=vertical?w:h
   const run=document.createElement('span')
   const ink=document.createElement('span')
   const dark=line.background==='dark'
@@ -79,20 +83,24 @@ const paint=(frame,line)=>{
   const floating=line.effect==='float'
   const pulse=line.effect==='pulse'
   const string=line.text.trim()
-  const size=Math.min(line.font_size,Math.max(1,(h-5)/(floating?1.7:pulse?1.5:1.31)))
+  const size=Math.min(line.font_size,Math.max(1,(cross-5)/(floating?1.7:pulse?1.5:1.31)))
   const color=line.color
   const opts={duration:line.seconds*1000,iterations:Infinity,easing:'ease-in-out'}
-  const inset=line.style?Math.min(w*.12,Math.max(5,size*(line.style.width/200+
+  const inset=line.style?Math.min(span*.12,Math.max(5,size*(line.style.width/200+
     (line.effect==='glitch'?0.17:line.style.shade==='depth'?0.1:0.05)))):5
   Object.assign(frame.style,{width:px(w),height:px(h),overflow:'hidden',boxSizing:'border-box',
+    writingMode:vertical?'vertical-rl':'horizontal-tb',
     display:'flex',alignItems:'center',paddingInline:marquee?'0':px(inset),
     justifyContent:marquee||align==='left'?'flex-start':align==='right'?'flex-end':'center',
     background:dark?'rgba(16,17,32,.94)':light?'rgba(255,255,255,.96)':'transparent',
-    borderRadius:line.background==='none'?'0':px(Math.min(12,h*.16))})
+    borderRadius:line.background==='none'?'0':px(Math.min(12,cross*.16))})
   Object.assign(run.style,{flex:'none',display:'block',maxWidth:'none',lineHeight:1.22,
     fontFamily:'"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif',
-    fontWeight:'700',fontSize:px(size),letterSpacing:'.02em',whiteSpace:'pre',color,
-    textAlign:align,transformOrigin:align+' center',textRendering:'geometricPrecision'})
+    fontWeight:'700',fontSize:px(size),whiteSpace:'pre',color,
+    letterSpacing:vertical?(line.style?.shade==='depth'?'.2em':'.095em'):'.02em',
+    textOrientation:vertical?'upright':'mixed',
+    textAlign:align,textRendering:'geometricPrecision',
+    transformOrigin:vertical?'center '+({left:'top',center:'center',right:'bottom'}[align]):align+' center'})
   Object.assign(ink.style,{display:'block',color:'inherit',font:'inherit',letterSpacing:'inherit'})
   if(!line.style&&line.effect!=='flow'&&!light&&!dark){
     ink.style.webkitTextStroke='0.065em rgba(16,17,32,.9)'
@@ -113,8 +121,8 @@ const paint=(frame,line)=>{
   }
   frame.replaceChildren(run)
   // Measure in native canvas pixels, not in the editor's scaled viewport.
-  const natural=run.offsetWidth
-  const room=(w-2*inset)/(pulse?1.12:1)
+  const natural=vertical?run.offsetHeight:run.offsetWidth
+  const room=(span-2*inset)/(pulse?1.12:1)
   if(!marquee&&natural>room)run.style.fontSize=px(size*room/natural)
   const motion=frames=>run.animate(frames,opts)
   if(line.effect==='glitch')motion([
@@ -125,17 +133,18 @@ const paint=(frame,line)=>{
   if(floating)motion({transform:['translateY(.14em)','translateY(-.14em)','translateY(.14em)']})
   if(pulse)motion({transform:['scale(.96)','scale(1.09)','scale(.96)']})
   if(marquee){
-    const gap=Math.min(w*.15,Math.max(18,size))
-    const distance=w+natural+gap
+    const gap=Math.min(span*.15,Math.max(18,size))
+    const distance=span+natural+gap
     // Alignment sets the starting point. The full run then crosses the frame.
-    const start=align==='left'?5:align==='right'?w-natural-5:(w-natural)/2
-    run.animate({transform:['translateX('+px(w+gap)+')','translateX('+px(-natural)+')']},
-      {...opts,easing:'linear',delay:-opts.duration*(w+gap-start)/distance})
+    const start=align==='left'?5:align==='right'?span-natural-5:(span-natural)/2
+    const shift=n=>(vertical?'translateY(':'translateX(')+px(n)+')'
+    run.animate({transform:[shift(span+gap),shift(-natural)]},
+      {...opts,easing:'linear',delay:-opts.duration*(span+gap-start)/distance})
   }
   if(line.effect==='typing'){
     const n=globalThis.Intl?.Segmenter?[...new Intl.Segmenter('zh').segment(string)].length:[...string].length
     run.animate([
-      {clipPath:'inset(-10% 100% -10% -10%)',easing:'steps('+Math.max(1,n)+',end)'},
+      {clipPath:vertical?'inset(-10% -10% 100% -10%)':'inset(-10% 100% -10% -10%)',easing:'steps('+Math.max(1,n)+',end)'},
       {clipPath:'inset(-10% 0% -10% -10%)',offset:.7},
       {clipPath:'inset(-10% 0% -10% -10%)'}
     ],{...opts,easing:'linear'})
@@ -176,7 +185,7 @@ window.createCaptionLayer=(host,editing=false)=>{
       node.style.top=px(y)
       node.style.opacity=line.enabled?'1':'.38'
       if(line.enabled&&line.effect!=='still')animated=true
-      const stamp=JSON.stringify([line.text,width,height,line.font_size,line.color,line.background,line.effect,line.seconds,line.align,line.style])
+      const stamp=JSON.stringify([line.text,width,height,line.font_size,line.color,line.background,line.effect,line.seconds,line.align,line.vertical,line.style])
       if(item.stamp!==stamp){paint(node,line);item.stamp=stamp}
     })
   }

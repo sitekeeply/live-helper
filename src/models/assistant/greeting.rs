@@ -1,6 +1,6 @@
 //! A new, accepted join can change the pose immediately. It never acquires
 //! the inference or speech permit and never starts a second model request.
-use super::{Action, Duration, Feed, Instant, Models, MotionStep, Row, Walk, MAX_ROWS};
+use super::{Action, Duration, Feed, Instant, Models, MotionStep, Row, MAX_ROWS};
 use crate::models::pets::Motion;
 use serde_json::{json, Value};
 
@@ -131,12 +131,7 @@ impl Models {
         }
         let animate = active.feedback.animate;
         let spoken = super::obs::welcome::reserve(s, order, names);
-        if !animate
-            || s.assistant
-                .walk
-                .as_ref()
-                .is_some_and(Walk::manual_in_progress)
-        {
+        if !animate || s.assistant.manual_walking() {
             return spoken;
         }
         #[cfg(unix)]

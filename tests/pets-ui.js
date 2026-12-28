@@ -23,6 +23,9 @@
   pet.canvas_default={width:1920,height:1080,x:1584,y:744,size:288,color:'green',fps:15}
   pet.fps_options=[5,10,12,15,20,24,25,30]
   pet.canvas={...pet.canvas_default}
+  pet.stream_id='landscape'
+  pet.portrait_default={...pet.canvas,width:1080,height:1920,x:744,y:1584}
+  pet.portrait={canvas:{...pet.portrait_default},captions:[],stream_id:'portrait',stream_enabled:false}
   // Keep media local to this blank test page. Actual HLS is tested with
   // Chromium and the isolated loopback service.
   Object.defineProperty(HTMLMediaElement.prototype,'src',{set(url){this.dataset.source=url}})
@@ -53,13 +56,14 @@
     const cmd=JSON.parse(options.body)
     check(cmd.revision===pet.revision,'stale revision')
     if(url==='/api/models/pets/play'){
-      check(cmd.id===pet.selected&&pet.stream_enabled,'play while off or stale')
+      check(cmd.id===pet.selected&&(pet.stream_enabled||pet.portrait.stream_enabled),'play while off or stale')
       played.push(cmd.action)
       return response({action:cmd.action,duration_ms:1600})
     }
+    const view=cmd.view==='portrait'?pet.portrait:pet
     if(url==='/api/models/pets/timing')pet.timing={interval:cmd.interval,gap_ms:cmd.gap_ms}
-    else if(url==='/api/models/pets/canvas')pet.canvas=cmd.canvas
-    else if(url==='/api/models/pets/stream')pet.stream_enabled=cmd.enabled
+    else if(url==='/api/models/pets/canvas')Object.assign(view,{canvas:cmd.canvas,captions:cmd.captions,stream_id:cmd.stream_id})
+    else if(url==='/api/models/pets/stream')view.stream_enabled=cmd.enabled
     else if(url==='/api/models/pets/actions')pet.manifest.actions=cmd.actions
     else if(url==='/api/models/pets/select')pet.selected=cmd.id
     else throw new Error('unexpected network request')
@@ -80,9 +84,16 @@
       line.state='cancelled'
       return {manual_speech:line}
     }
-    return structuredClone({...live,pet_revision:pet.revision,obs:{manual_speech:line,enabled:!!pet.stream_enabled,encoding:!!pet.stream_enabled,supported:true,
-      hls_connected:false,connected:!!pet.stream_enabled,srt:{url:'srt://192.168.1.30:7860?mode=caller&latency=200000',
-        connected:!!pet.stream_enabled,status:pet.stream_enabled?'connected':'off'},status:pet.stream_enabled?'running':'off'}})
+    const output=data=>{
+      const on=!!data.stream_enabled,id=data.stream_id==='landscape'?'':'streamid='+data.stream_id
+      return {stream_id:data.stream_id,enabled:on,encoding:on,connected:on,hls_connected:false,status:on?'running':'off',
+        url:'/stream.m3u8'+(id?'?'+id:''),
+        srt:{url:'srt://192.168.1.30:7860?mode=caller&latency=200000'+(id?'&'+id:''),
+          connected:on,status:on?'connected':'off'}}
+    }
+    const landscape=output(pet),portrait=output(pet.portrait)
+    return structuredClone({...live,portrait_canvas:pet.portrait.canvas,pet_revision:pet.revision,
+      obs:{...(landscape.enabled?landscape:portrait),landscape,portrait,manual_speech:line,supported:true}})
   }
   const show=async item=>{
     if(item){
@@ -99,6 +110,9 @@
     const v=q('#streamVideo')
     check(q('#petSelect').value==='builtin'&&v.muted&&!v.controls&&!q('#streamOpen').hidden&&!v.dataset.source,'initial state')
     check(q('#streamPreview').offsetHeight<=222&&!q('.preview #petFigure'),'small stream preview')
+    const tall=q('#portraitVideo')
+    check(tall.muted&&!q('#portraitOpen').hidden&&
+      q('#portraitPreview').getBoundingClientRect().top>=q('#streamPreview').getBoundingClientRect().bottom,'stacked portrait preview')
     check(q('.actions button').disabled&&q('#expand').hidden,'off state')
     check(q('#roomSettings').nextElementSibling.dataset.open==='model'&&!q('.controls #room'),'room button order')
     enter('#petSpeechText','模拟发言')
@@ -273,7 +287,51 @@
     check(q('#streamPreview').classList.contains('expanded')&&!document.fullscreenElement&&q('#streamVideo')===v,'inline expansion')
     click('#expand')
     check(!q('#streamPreview').classList.contains('expanded')&&!q('.controls').inert,'inline collapse')
+    click('#obsViews [data-view=portrait]')
+    await wait()
+    check(q('#obsWidth').value==='1080'&&q('#obsHeight').value==='1920'&&!q('#obsEnabled').checked,'separate portrait layout')
+    enter('#obsStreamId','landscape')
+    check(q('#obsError').textContent.includes('不能相同'),'no duplicate stream names')
+    enter('#obsStreamId','phone')
+    check(q('#obsSrtCopy').disabled&&q('#obsCopy').disabled&&!q('#obsSrtUrl').value,'old address unavailable during rename')
+    change('#obsPreset','720x1280')
+    change('#obsFps','12')
+    click('#obsModeCaptions')
+    click('#obsCaptionAdd')
+    enter('#capText','模拟标题')
+    click('#capVertical')
+    check(q('#capTextAlign [data-align=left]').title.includes('靠上'),'vertical alignment controls')
+    click('#obsViews [data-view=landscape]')
+    await wait()
+    check(pet.portrait.canvas.width===720&&pet.portrait.canvas.fps===12&&pet.canvas.fps===10&&
+      q('#obsEnabled').checked,'switch flushes just the selected layout')
+    click('#obsViews [data-view=portrait]')
+    await wait()
+    click('#obsModeCaptions')
+    check(q('#capVertical').checked&&pet.portrait.captions[0].vertical,'column saved on portrait only')
+    click('#capVertical')
+    check(q('#capTextAlign [data-align=left]').title.includes('靠左'),'horizontal alignment restored')
+    click('#obsModeLayout')
+    check(q('#obsSrtUrl').value.endsWith('&streamid=phone')&&q('#obsUrl').value.endsWith('?streamid=phone'),'portrait links')
     click('#obsEnabled')
+    await wait()
+    check(tall.dataset.source==='/stream.m3u8?streamid=phone&preview=1'&&tall.muted&&!v.muted,'two streams, one monitor')
+    click('#portraitMute')
+    await wait()
+    check(!tall.muted&&v.muted,'select portrait audio')
+    click('#portraitExpand')
+    check(q('#portraitPreview').classList.contains('expanded')&&q('#streamPreview').inert,'portrait expands inside page')
+    click('#portraitExpand')
+    click('#obsViews [data-view=landscape]')
+    await wait()
+    click('#obsEnabled')
+    await wait()
+    check(!pet.stream_enabled&&pet.portrait.stream_enabled&&!q('.actions button').disabled,'portrait alone receives actions')
+    click('#obsViews [data-view=portrait]')
+    await wait()
+    click('#obsEnabled')
+    await wait()
+    click('#obsViews [data-view=landscape]')
     await wait()
     check(!pet.stream_enabled&&!q('#obsEnabled').checked,'power off')
     click('#obsReset')

@@ -1,5 +1,6 @@
-//! A dedicated, receive-only SRT address for OBS. FFmpeg tees the encoded
-//! packets before HLS segmentation. No player can apply backpressure to it.
+//! A private, receive-only SRT listener routes OBS callers by stream ID.
+//! Each encoder tees its own packets before HLS segmentation.
+use crate::App;
 use axum::body::Bytes;
 use futures::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -36,12 +37,13 @@ pub(super) enum Endpoint {
     Listen(SocketAddr),
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum State {
     Disabled,
     Unavailable,
     Off,
+    #[default]
     Starting,
     Listening,
     Connected,
@@ -98,11 +100,16 @@ impl Endpoint {
         }
     }
 
-    pub(super) fn snapshot(self, active: bool, state: Option<State>) -> (Value, bool) {
+    fn snapshot(self, active: bool, state: Option<State>, stream_id: &str) -> (Value, bool) {
+        let suffix = if stream_id.is_empty() {
+            String::new()
+        } else {
+            format!("&streamid={stream_id}")
+        };
         let (url, state) = match self {
             Self::Listen(addr) => (
                 Some(format!(
-                    "srt://{addr}?mode=caller&latency={}",
+                    "srt://{addr}?mode=caller&latency={}{suffix}",
                     LATENCY.as_micros()
                 )),
                 if active {
@@ -120,31 +127,116 @@ impl Endpoint {
             connected,
         )
     }
+}
 
-    // This handle belongs to exactly one encoder run. Dropping it ends
-    // the listener and all clients, including during a canvas restart.
-    pub(super) fn start(self, dir: &Path, status: watch::Sender<State>) -> Option<JoinSet<()>> {
-        let Self::Listen(addr) = self else {
-            return None;
-        };
-        let Ok(input) = UnixListener::bind(dir.join("srt.sock")) else {
-            status.send_replace(State::Failed);
-            return None;
-        };
-        let mut tasks = JoinSet::new();
-        tasks.spawn(async move {
-            if let Ok(Ok((pipe, _))) = timeout(super::STARTUP, input.accept()).await {
-                // Always drain the tee, even with no subscribers or a busy UDP port.
-                let (tx, _) = broadcast::channel(512);
-                tokio::select! {
-                    _ = forward(pipe, &tx) => {},
-                    _ = listen(addr, &tx, &status) => {},
-                }
-            }
-            status.send_replace(State::Failed);
-        });
-        Some(tasks)
+// One UDP socket per service. Adding or restarting one encoder must not
+// tear down a connected OBS source on the other canvas.
+#[derive(Clone, Default)]
+pub(super) struct Relay {
+    endpoint: Endpoint,
+    power: watch::Sender<bool>,
+    status: watch::Sender<State>,
+}
+
+impl Relay {
+    pub(super) fn new(web: SocketAddr) -> Self {
+        Self {
+            endpoint: Endpoint::from_env(web),
+            ..Self::default()
+        }
     }
+
+    pub(super) fn set_active(&self, active: bool) {
+        self.power.send_if_modified(|current| {
+            if *current == active {
+                return false;
+            }
+            *current = active;
+            true
+        });
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        enabled: bool,
+        job: Option<&super::Job>,
+        stream_id: &str,
+    ) -> (Value, bool) {
+        let state = job.filter(|j| j.ready).map(|j| match &j.srt {
+            None => State::Failed,
+            Some(src) if src.task.is_finished() => State::Failed,
+            Some(src) if src.tx.receiver_count() > 0 => State::Connected,
+            Some(_) => *self.status.borrow(),
+        });
+        self.endpoint.snapshot(enabled, state, stream_id)
+    }
+
+    pub(super) async fn serve(&self, app: &App) {
+        let Endpoint::Listen(addr) = self.endpoint else {
+            return;
+        };
+        let mut power = self.power.subscribe();
+        loop {
+            self.status.send_replace(State::Starting);
+            let active = *power.borrow_and_update();
+            if !active {
+                if power.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            tokio::select! {
+                _ = power.changed() => {},
+                _ = listen(addr, app, &self.status) => sleep(Duration::from_secs(1)).await,
+            }
+        }
+    }
+
+    pub(super) fn input(&self, dir: &Path) -> Option<Input> {
+        if !matches!(self.endpoint, Endpoint::Listen(_)) {
+            return None;
+        }
+        let input = UnixListener::bind(dir.join("srt.sock")).ok()?;
+        let (tx, _) = broadcast::channel(512);
+        let sender = tx.clone();
+        let task = tokio::spawn(async move {
+            if let Ok(Ok((pipe, _))) = timeout(super::STARTUP, input.accept()).await {
+                // Drain the tee even with no subscribers or a busy UDP port.
+                let _ = forward(pipe, &sender).await;
+            }
+        });
+        Some(Input { tx, task })
+    }
+}
+
+pub(super) struct Input {
+    tx: broadcast::Sender<Packet>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn route(app: &App, name: &str) -> Result<broadcast::Sender<Packet>, ServerRejectReason> {
+    let state = app
+        .models
+        .inner
+        .lock()
+        .map_err(|_| ServerRejectReason::Forbidden)?;
+    let input = state
+        .pets
+        .view_for(name)
+        .and_then(|view| state.stream.tracks[view].job.as_ref())
+        .and_then(|job| job.srt.as_ref())
+        .filter(|source| !source.task.is_finished())
+        .ok_or(ServerRejectReason::Forbidden)?;
+    if input.tx.receiver_count() >= CLIENTS {
+        return Err(ServerRejectReason::Overload);
+    }
+    Ok(input.tx.clone())
 }
 
 // Unix streams may split a TS packet at any byte. Send complete packets
@@ -173,7 +265,7 @@ async fn forward(
     }
 }
 
-async fn listen(addr: SocketAddr, tx: &broadcast::Sender<Packet>, status: &watch::Sender<State>) {
+async fn listen(addr: SocketAddr, app: &App, status: &watch::Sender<State>) {
     loop {
         let Ok((_listener, mut incoming)) =
             SrtListener::builder().latency(LATENCY).bind(addr).await
@@ -188,24 +280,22 @@ async fn listen(addr: SocketAddr, tx: &broadcast::Sender<Packet>, status: &watch
             tokio::select! {
                 req = incoming.incoming().next() => {
                     let Some(req) = req else { return };
-                    let refusal = if !trusted(req.remote().ip()) {
-                        Some(ServerRejectReason::Forbidden)
-                    } else if peers.len() >= CLIENTS {
-                        Some(ServerRejectReason::Overload)
-                    } else { None };
-                    if let Some(reason) = refusal {
-                        let _ = req.reject(RejectReason::Server(reason)).await;
-                        continue;
-                    }
-                    if let Ok(Ok(socket)) = timeout(Duration::from_secs(2), req.accept(None)).await {
-                        // Subscribe after the handshake. No backlog or old utterance on reconnect.
-                        peers.spawn(send_live(socket, tx.subscribe()));
-                        status.send_replace(State::Connected);
+                    let route = if trusted(req.remote().ip()) {
+                        route(app, req.stream_id().map_or("", |id| &**id))
+                    } else {
+                        Err(ServerRejectReason::Forbidden)
+                    };
+                    match route {
+                        Err(reason) => { let _ = req.reject(RejectReason::Server(reason)).await; }
+                        Ok(tx) => {
+                            if let Ok(Ok(socket)) = timeout(Duration::from_secs(2), req.accept(None)).await {
+                                // Never send a backlog on reconnect.
+                                peers.spawn(send_live(socket, tx.subscribe()));
+                            }
+                        }
                     }
                 }
-                _ = peers.join_next(), if !peers.is_empty() => {
-                    if peers.is_empty() { status.send_replace(State::Listening); }
-                }
+                _ = peers.join_next(), if !peers.is_empty() => {}
             }
         }
     }
@@ -314,13 +404,13 @@ mod tests {
             assert_eq!(Endpoint::resolve(any, Some(setting)), Endpoint::Invalid);
         }
         let value = Endpoint::resolve(any, Some("10.0.0.5:9001"));
-        let (live, connected) = value.snapshot(true, Some(State::Connected));
+        let (live, connected) = value.snapshot(true, Some(State::Connected), "");
         assert!(connected);
         assert_eq!(
             live["url"],
             "srt://10.0.0.5:9001?mode=caller&latency=200000"
         );
-        let (off, connected) = value.snapshot(false, Some(State::Connected));
+        let (off, connected) = value.snapshot(false, Some(State::Connected), "");
         assert!(!connected);
         assert_eq!(off["status"], "off");
     }

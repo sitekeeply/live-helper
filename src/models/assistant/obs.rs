@@ -1,5 +1,5 @@
-//! One server-side encoder owns the current cue. No audio or control
-//! endpoints are exposed to a media player.
+//! One playback lease and one cue for every enabled OBS layout.
+//! Media players have no control endpoints.
 use super::{id, Action, App};
 use axum::{
     body::{to_bytes, Bytes},
@@ -24,16 +24,20 @@ pub(crate) mod hls;
 pub(super) fn stream_status(state: &super::Runtime) -> Value {
     #[cfg(unix)]
     {
-        let mut status = state.stream.status(
-            &state.assistant.output,
-            state.pets.stream_enabled(),
-            state.pets.render_version(),
-        );
-        if let Some(path) = state.assistant.walk.as_ref().filter(|path| path.moving()) {
-            if path.manual_in_progress() {
-                status["manual_action"] = json!("walk");
+        use crate::models::pets::View;
+        let mut status = state.stream.status(&state.assistant.output, &state.pets);
+        for view in View::ALL {
+            let path = state.assistant.movement[view]
+                .walk
+                .as_ref()
+                .filter(|w| w.moving());
+            status[view.name()]["walking"] = json!(path.is_some());
+            if let Some(path) = path {
+                if path.manual_in_progress() {
+                    status["manual_action"] = json!("walk");
+                }
+                status["walking"] = json!(true);
             }
-            status["walking"] = json!(true);
         }
         status
     }
@@ -92,6 +96,8 @@ struct Clip {
     #[cfg(any(unix, test))]
     wav: Option<Bytes>,
     until: Instant,
+    #[cfg(unix)]
+    shared: Option<hls::Speech>,
 }
 
 #[derive(Default)]
@@ -182,6 +188,8 @@ impl Output {
                     #[cfg(any(unix, test))]
                     wav: Some(bytes),
                     until: Instant::now() + CLAIM,
+                    #[cfg(unix)]
+                    shared: None,
                 });
             }
         }
@@ -496,8 +504,9 @@ pub(super) mod tests {
             }),
             ..Default::default()
         };
-        s.assistant.next_roam = Some(Instant::now());
-        assert!(s.assistant.stream_walk(layout, false, &[]).is_null());
+        let view = crate::models::pets::View::Landscape;
+        s.assistant.movement[view].next_roam = Some(Instant::now());
+        assert!(s.assistant.stream_walk(view, layout, false, &[]).is_null());
         assert!(s.assistant.rows.is_empty());
         s.assistant.publish_cue(
             Action::Bubble {
@@ -1011,6 +1020,15 @@ for line in sys.stdin:
             .await
             .map_err(|_| anyhow::anyhow!("cannot set test canvas"))?;
         enable_stream(&app).await?;
+        if !operator {
+            let revision = app.models.inner.lock().unwrap().pets.revision().to_owned();
+            let cmd = serde_json::from_value(
+                json!({"enabled":true,"revision":revision,"view":"portrait"}),
+            )?;
+            let _ = crate::models::pets::stream(axum::extract::State(app.clone()), axum::Json(cmd))
+                .await
+                .map_err(|_| anyhow::anyhow!("cannot activate portrait"))?;
+        }
         let web = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let clock = tokio::spawn(hls::supervise(app.clone(), web.local_addr()?));
         hls::wait_for_output(&app, "private-subscription").await;
@@ -1020,37 +1038,50 @@ for line in sys.stdin:
             assert_eq!(state["connected"], false);
             assert_eq!(state["encoding"], true);
         }
-        let file = temp.path().join("recording.ts");
-        let player = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-threads",
-                "1",
-                "-analyzeduration",
-                "300000",
-                "-probesize",
-                "131072",
-                "-i",
-                &url,
-                "-t",
-                "8",
-                "-map",
-                "0:a:0",
-                "-map",
-                "0:v:0",
-                "-c",
-                "copy",
-                "-f",
-                "mpegts",
-            ])
-            .arg(&file)
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
+        let record = |url: &str, name: &str| {
+            let file = temp.path().join(name);
+            let player = Command::new("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-threads",
+                    "1",
+                    "-analyzeduration",
+                    "300000",
+                    "-probesize",
+                    "131072",
+                    "-i",
+                    url,
+                    "-t",
+                    "8",
+                    "-map",
+                    "0:a:0",
+                    "-map",
+                    "0:v:0",
+                    "-c",
+                    "copy",
+                    "-f",
+                    "mpegts",
+                ])
+                .arg(&file)
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()?;
+            Ok::<_, std::io::Error>((file, player))
+        };
+        let (file, player) = record(&url, "recording.ts")?;
+        let portrait = (!operator)
+            .then(|| record(&format!("{url}?streamid=portrait"), "portrait.ts"))
+            .transpose()?;
         timeout(Duration::from_secs(15), async {
-            while stream_status(&app.models.inner.lock().unwrap())["connected"] != true {
+            loop {
+                let status = stream_status(&app.models.inner.lock().unwrap());
+                if status["landscape"]["connected"] == true
+                    && (operator || status["portrait"]["connected"] == true)
+                {
+                    break;
+                }
                 sleep(Duration::from_millis(60)).await;
             }
         })
@@ -1133,9 +1164,33 @@ for line in sys.stdin:
         app.models.inner.lock().unwrap().assistant.displayed = None;
         let output = timeout(Duration::from_secs(15), player.wait_with_output()).await??;
         assert!(output.status.success());
+        verify_recording(&app, &file, operator, false).await?;
+        if let Some((file, player)) = portrait {
+            let result = timeout(Duration::from_secs(15), player.wait_with_output()).await??;
+            assert!(result.status.success());
+            verify_recording(&app, &file, false, true).await?;
+        }
+        assert!(app.db.lock().unwrap().history.is_empty());
+        app.models.collection_ended("private-run");
+        assert!(app.models.inner.lock().unwrap().assistant.active.is_none());
+        assert!(app.models.inner.lock().unwrap().assistant.output.online());
+        clock.abort();
+        let _ = clock.await;
+        handle.abort();
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    async fn verify_recording(
+        app: &App,
+        file: &std::path::Path,
+        operator: bool,
+        portrait: bool,
+    ) -> anyhow::Result<()> {
+        use tokio::process::Command;
         let samples = Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-i"])
-            .arg(&file)
+            .arg(file)
             .args([
                 "-map", "0:a:0", "-ar", "48000", "-ac", "1", "-f", "s16le", "pipe:1",
             ])
@@ -1164,19 +1219,16 @@ for line in sys.stdin:
         );
         // Downsample frames and inspect the separate caption area. The
         // original 288px pet square must be visible even while text is up.
+        let (filter, top) = if portrait {
+            ("fps=10,scale=180:320", 180 * 264 * 3)
+        } else {
+            ("fps=10,scale=320:180", 320 * 124 * 3)
+        };
         let images = Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-threads", "1", "-i"])
-            .arg(&file)
+            .arg(file)
             .args([
-                "-map",
-                "0:v:0",
-                "-vf",
-                "fps=10,scale=320:180",
-                "-pix_fmt",
-                "rgb24",
-                "-f",
-                "rawvideo",
-                "pipe:1",
+                "-map", "0:v:0", "-vf", filter, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
             ])
             .output()
             .await?;
@@ -1189,20 +1241,12 @@ for line in sys.stdin:
                 let (pixels, _) = rows.as_chunks::<3>();
                 pixels.iter().filter(|p| p[0] > 120 && p[2] > 120).count()
             };
-            assert!(
-                count(&frame[320 * 124 * 3..]) > 350,
-                "pet missing on frame {i}"
-            );
-            if count(&frame[..320 * 124 * 3]) > 80 {
+            assert!(count(&frame[top..]) > 350, "pet missing on frame {i}");
+            if count(&frame[..top]) > 80 {
                 with_caption.push(i)
             }
             if (13..24).contains(&i) {
-                wave.insert(
-                    frame[320 * 124 * 3..]
-                        .iter()
-                        .map(|&v| v as usize)
-                        .sum::<usize>(),
-                );
+                wave.insert(frame[top..].iter().map(|&v| v as usize).sum::<usize>());
             }
         }
         if operator {
@@ -1216,7 +1260,11 @@ for line in sys.stdin:
             assert_eq!(row["type"], "speak");
             assert_eq!(row["manual"], true);
             assert!(feed
-                .stage(state.pets.canvas().unwrap(), state.pets.selected())
+                .stage(
+                    crate::models::pets::View::Landscape,
+                    state.pets.canvas().unwrap(),
+                    state.pets.selected()
+                )
                 .recent
                 .is_empty());
             assert_eq!(feed.output.manual_status().unwrap()["state"], "ended");
@@ -1231,25 +1279,20 @@ for line in sys.stdin:
             assert!(with_caption.len() >= 16);
             assert!(audible.iter().filter(|i| with_caption.contains(i)).count() >= 9);
         }
-        eprintln!("HLS stream verified, audio in tenths of a second {audible:?}, captions {with_caption:?}");
+        eprintln!("HLS portrait={portrait} verified, audio in tenths of a second {audible:?}, captions {with_caption:?}");
         if let Some(dir) = std::env::var_os("LIVE_HELPER_TEST_PREVIEW_DIR") {
             let name = if operator {
                 "hls-manual-synthetic.ts"
+            } else if portrait {
+                "hls-portrait-synthetic.ts"
             } else {
                 "hls-synthetic.ts"
             };
             let path = std::path::Path::new(&dir).join(name);
             if !path.exists() {
-                std::fs::copy(&file, path)?;
+                std::fs::copy(file, path)?;
             }
         }
-        assert!(app.db.lock().unwrap().history.is_empty());
-        app.models.collection_ended("private-run");
-        assert!(app.models.inner.lock().unwrap().assistant.active.is_none());
-        assert!(app.models.inner.lock().unwrap().assistant.output.online());
-        clock.abort();
-        let _ = clock.await;
-        handle.abort();
         Ok(())
     }
 }

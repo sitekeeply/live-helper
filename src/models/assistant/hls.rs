@@ -1,15 +1,14 @@
-//! OBS Media Source. One service-owned encoder, one short sliding window and
-//! a single clock for video and mono PCM, irrespective of reader count.
+//! Independent OBS media outputs, driven by one assistant and one audio mix.
 use super::{frame, Output, Receipt};
 use crate::{
     collection::chromium::Browser,
-    models::pets::{self, Canvas},
+    models::pets::{self, Canvas, View, Views},
     App, Fault, R,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{
     body::Bytes,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
@@ -27,8 +26,13 @@ use tokio::{
     time::{interval, sleep, timeout, Instant, MissedTickBehavior},
 };
 
+#[path = "mix.rs"]
+mod mix;
 #[path = "srt.rs"]
 mod srt;
+pub(super) use mix::Speech;
+
+const MIX: &str = "obs";
 
 const SAMPLE_RATE: usize = 48_000;
 fn frame_step(fps: u32) -> Duration {
@@ -51,11 +55,8 @@ struct Job {
     dir: Arc<TempDir>,
     format: (u32, u32, u32),
     last_read: Option<Instant>,
-    srt: watch::Receiver<srt::State>,
+    srt: Option<srt::Input>,
     ready: bool,
-    // Manual poses are local to this encoder. Replacing the encoder, pet
-    // or action map must never cause a pending pose to play later.
-    manual: Option<ManualPose>,
 }
 
 struct ManualPose {
@@ -77,7 +78,7 @@ impl ManualPose {
     }
 }
 
-impl Job {
+impl Hub {
     fn manual_frame(&mut self, version: u64) -> Value {
         if let Some(pose) = self.manual.as_mut().filter(|m| m.current(version)) {
             let elapsed = pose.started.get_or_insert_with(Instant::now).elapsed();
@@ -89,88 +90,143 @@ impl Job {
 }
 
 #[derive(Default)]
-pub(crate) struct Hub {
+struct Track {
     job: Option<Job>,
-    srt: srt::Endpoint,
     failed: bool,
     changed: watch::Sender<()>,
 }
 
+#[derive(Default)]
+pub(crate) struct Hub {
+    tracks: Views<Track>,
+    srt: srt::Relay,
+    manual: Option<ManualPose>,
+}
+
 impl Hub {
+    fn jobs(&self) -> impl Iterator<Item = &Job> {
+        View::ALL
+            .into_iter()
+            .filter_map(|view| self.tracks[view].job.as_ref())
+    }
+
     pub(in crate::models) fn play(
         &mut self,
         feed: &mut super::super::Feed,
         action: String,
         duration: Duration,
-        version: u64,
-        canvas: Canvas,
-        captions: &[pets::captions::Caption],
+        pets: &pets::Library,
     ) -> R<Duration> {
-        let job = self
-            .job
-            .as_mut()
-            .filter(|j| j.ready && j.format == format(canvas))
-            .ok_or_else(unavailable)?;
+        if !self.jobs().any(|j| j.ready) {
+            return Err(unavailable());
+        }
         feed.cancel_greeting();
-        // Last click wins. Never enqueue a voice, append a model row,
-        // change user settings or launch an encoder on behalf of a click.
-        if let Some(travel) = feed.manual_motion(canvas, &action, captions) {
-            job.manual = None;
+        let mut travel = None;
+        for view in View::ALL {
+            if pets.enabled(view) {
+                let t = feed.movement[view].manual_motion(
+                    pets.canvas_for(view),
+                    &action,
+                    pets.captions_for(view),
+                );
+                travel = travel.max(t);
+            }
+        }
+        if let Some(travel) = travel {
+            self.manual = None;
             return Ok(travel);
         }
-        job.manual = Some(ManualPose {
+        self.manual = Some(ManualPose {
             id: super::id(),
             action,
-            version,
+            version: pets.render_version(),
             duration,
             submitted: Instant::now(),
             started: None,
         });
         Ok(duration)
     }
+
     pub(in crate::models::assistant) fn manual_pose(&self, version: u64) -> bool {
-        self.job
-            .as_ref()
-            .and_then(|j| j.manual.as_ref())
-            .is_some_and(|p| p.current(version))
+        self.manual.as_ref().is_some_and(|p| p.current(version))
     }
-    pub(crate) fn power_changed(&mut self) {
-        self.job = None;
-        self.failed = false;
-        self.changed.send_replace(());
+
+    fn retire(&mut self, view: View, output: &mut Output) {
+        if let Some(job) = self.tracks[view].job.take() {
+            mix::release(output, &job.id, false);
+        }
+        self.srt.set_active(self.jobs().next().is_some());
+        if !self.jobs().any(|j| j.ready) {
+            self.manual = None;
+            output.disconnect();
+        }
     }
-    pub(super) fn status(&self, output: &Output, enabled: bool, version: u64) -> Value {
-        let mut state = output.status();
-        let hls_connected = self
-            .job
-            .as_ref()
+
+    pub(in crate::models::assistant) fn power_changed(&mut self, view: View, output: &mut Output) {
+        self.retire(view, output);
+        self.tracks[view].failed = false;
+        self.tracks[view].changed.send_replace(());
+    }
+
+    fn view_status(&self, view: View, pets: &pets::Library) -> Value {
+        let track = &self.tracks[view];
+        let job = track.job.as_ref();
+        let enabled = pets.enabled(view);
+        let id = pets.stream_id(view);
+        let route = if view == View::Landscape && id == "landscape" {
+            ""
+        } else {
+            id
+        };
+        let url = if route.is_empty() {
+            "/stream.m3u8".into()
+        } else {
+            format!("/stream.m3u8?streamid={route}")
+        };
+        let (srt, connected) = self.srt.snapshot(enabled, job, route);
+        let hls = job
             .and_then(|j| j.last_read)
             .is_some_and(|t| t.elapsed() < Duration::from_secs(6));
-        let (srt, srt_connected) = self
-            .srt
-            .snapshot(enabled, self.job.as_ref().map(|j| *j.srt.borrow()));
-        state["srt"] = srt;
-        state["hls_connected"] = json!(hls_connected);
-        state["connected"] = json!(hls_connected || srt_connected);
-        state["manual_action"] = json!(self
-            .job
-            .as_ref()
-            .and_then(|job| job.manual.as_ref())
-            .filter(|m| m.current(version))
-            .map(|m| &m.action));
-        state["supported"] = json!(true);
-        state["enabled"] = json!(enabled);
-        state["status"] = json!(match self.job.as_ref() {
+        let status = match job {
             Some(job) if job.ready => "running",
             Some(_) => "starting",
-            None if self.failed => "failed",
+            None if track.failed => "failed",
             None if enabled => "starting",
             None => "off",
-        });
+        };
+        json!({"enabled":enabled,"status":status,"encoding":status=="running",
+            "url":url,"stream_id":id,"srt":srt,"hls_connected":hls,"connected":hls||connected})
+    }
+
+    pub(super) fn status(&self, output: &Output, pets: &pets::Library) -> Value {
+        let mut state = output.status();
+        for view in View::ALL {
+            state[view.name()] = self.view_status(view, pets);
+        }
+        // Existing clients still see the primary SRT address and the mixer state.
+        state["srt"] = state["landscape"]["srt"].clone();
+        for field in ["hls_connected", "connected", "enabled"] {
+            state[field] = json!(View::ALL
+                .into_iter()
+                .any(|v| state[v.name()][field] == true));
+        }
+        state["manual_action"] = json!(self
+            .manual
+            .as_ref()
+            .filter(|m| m.current(pets.render_version()))
+            .map(|m| &m.action));
+        state["supported"] = json!(true);
+        state["status"] = json!(["running", "starting", "failed"]
+            .into_iter()
+            .find(|status| View::ALL
+                .into_iter()
+                .any(|v| state[v.name()]["status"] == *status))
+            .unwrap_or("off"));
         state
     }
+
     fn running(&self, id: &str) -> bool {
-        self.job.as_ref().is_some_and(|v| v.id == id)
+        self.jobs().any(|j| j.id == id)
     }
 }
 fn unavailable() -> Fault {
@@ -180,25 +236,32 @@ fn unavailable() -> Fault {
     )
 }
 
-// The HTTP server owns this future. Neither readers nor assistant sessions
-// can create a second encoder or stop the idle animation.
+// Reader count and assistant sessions do not control encoder lifetimes.
 pub(crate) async fn supervise(app: App, web: std::net::SocketAddr) {
-    let endpoint = srt::Endpoint::from_env(web);
-    let Ok(mut changes) = app.models.inner.lock().map(|mut s| {
-        s.stream.srt = endpoint;
-        s.stream.changed.subscribe()
-    }) else {
+    let relay = srt::Relay::new(web);
+    if let Ok(mut s) = app.models.inner.lock() {
+        s.stream.srt = relay.clone();
+    }
+    tokio::join!(
+        supervise_view(&app, View::Landscape),
+        supervise_view(&app, View::Portrait),
+        relay.serve(&app),
+    );
+}
+
+async fn supervise_view(app: &App, view: View) {
+    let Ok(mut changes) = app
+        .models
+        .inner
+        .lock()
+        .map(|s| s.stream.tracks[view].changed.subscribe())
+    else {
         return;
     };
     let mut backoff = 2;
     loop {
         changes.borrow_and_update();
-        if !app
-            .models
-            .inner
-            .lock()
-            .is_ok_and(|s| s.pets.stream_enabled())
-        {
+        if !app.models.inner.lock().is_ok_and(|s| s.pets.enabled(view)) {
             if changes.changed().await.is_err() {
                 return;
             }
@@ -209,12 +272,12 @@ pub(crate) async fn supervise(app: App, web: std::net::SocketAddr) {
         let result = tokio::select! {
             biased;
             _ = changes.changed() => Ok(()),
-            result = run_stream(&app) => result,
+            result = run_stream(app, view) => result,
         };
         if let Ok(mut s) = app.models.inner.lock() {
-            s.stream.job = None;
-            s.stream.failed = result.is_err() && s.pets.stream_enabled();
-            s.assistant.output.disconnect();
+            let s = &mut *s;
+            s.stream.retire(view, &mut s.assistant.output);
+            s.stream.tracks[view].failed = result.is_err() && s.pets.enabled(view);
         }
         if result.is_ok() {
             // Power, canvas dimensions or frame rate changed.
@@ -228,7 +291,7 @@ pub(crate) async fn supervise(app: App, web: std::net::SocketAddr) {
         eprintln!("isolated HLS test failed: {result:?}");
         #[cfg(not(test))]
         eprintln!(
-            "Live Helper HLS 输出中断，{backoff} 秒后重试，请检查 FFmpeg、Chromium 和宠物素材"
+            "Live Helper {view:?} HLS 输出中断，{backoff} 秒后重试，请检查 FFmpeg、Chromium 和宠物素材"
         );
         tokio::select! {
             _ = sleep(Duration::from_secs(backoff)) => {},
@@ -250,7 +313,9 @@ pub(in crate::models::assistant) async fn wait_for_output(app: &App, token: &str
                 .as_ref()
                 .is_some_and(|a| a.obs && a.id == token)
                 && s.pets.stream_enabled()
-                && !s.stream.failed
+                && View::ALL
+                    .into_iter()
+                    .any(|v| s.pets.enabled(v) && !s.stream.tracks[v].failed)
                 && !s.assistant.output.online()
         });
         if !waiting {
@@ -269,22 +334,33 @@ fn is_preview(uri: &Uri) -> bool {
     uri.query()
         .is_some_and(|q| q.split('&').any(|p| p == "preview=1"))
 }
-async fn playlist(State(app): State<App>, uri: Uri) -> R<Response> {
+#[derive(serde::Deserialize)]
+struct Playlist {
+    #[serde(default)]
+    streamid: String,
+}
+
+async fn playlist(State(app): State<App>, Query(query): Query<Playlist>, uri: Uri) -> R<Response> {
     let started = Instant::now();
     loop {
         let current = {
             let s = app.models.inner.lock().map_err(|_| crate::internal())?;
-            if !s.pets.stream_enabled() {
+            let view = s
+                .pets
+                .view_for(&query.streamid)
+                .ok_or_else(crate::missing)?;
+            let track = &s.stream.tracks[view];
+            if !s.pets.enabled(view) {
                 return Err(Fault(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "视频流已关闭，请在 OBS 面板中开启",
                 ));
             }
-            if s.stream.failed {
+            if track.failed {
                 return Err(unavailable());
             }
-            let target = format(s.pets.canvas().unwrap_or_default());
-            s.stream
+            let target = format(s.pets.canvas_for(view));
+            track
                 .job
                 .as_ref()
                 .filter(|j| j.ready && j.format == target)
@@ -330,9 +406,8 @@ async fn segment(State(app): State<App>, Path(name): Path<String>, uri: Uri) -> 
         let s = app.models.inner.lock().map_err(|_| crate::internal())?;
         let job = s
             .stream
-            .job
-            .as_ref()
-            .filter(|j| j.ready && valid_segment(&j.id, &name))
+            .jobs()
+            .find(|j| j.ready && valid_segment(&j.id, &name))
             .ok_or_else(crate::missing)?;
         (job.id.clone(), job.dir.clone())
     };
@@ -340,11 +415,10 @@ async fn segment(State(app): State<App>, Path(name): Path<String>, uri: Uri) -> 
         .await
         .map_err(|_| crate::missing())?;
     let mut s = app.models.inner.lock().map_err(|_| crate::internal())?;
-    let job = s
-        .stream
-        .job
-        .as_mut()
-        .filter(|j| j.id == id)
+    let job = View::ALL
+        .into_iter()
+        .find(|&v| s.stream.tracks[v].job.as_ref().is_some_and(|j| j.id == id))
+        .and_then(|v| s.stream.tracks[v].job.as_mut())
         .ok_or_else(crate::missing)?;
     if !is_preview(&uri) {
         job.last_read = Some(Instant::now());
@@ -354,39 +428,47 @@ async fn segment(State(app): State<App>, Path(name): Path<String>, uri: Uri) -> 
 
 type Atlas = Option<(std::path::PathBuf, String)>;
 
-async fn run_stream(app: &App) -> Result<()> {
+async fn run_stream(app: &App, view: View) -> Result<()> {
     let dir = Arc::new(tempfile::Builder::new().prefix("lh-hls-").tempdir()?);
     let id = super::id();
-    let (report, srt) = watch::channel(srt::State::Starting);
-    let (canvas, endpoint) = {
+    let canvas = {
         let mut s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
-        if !s.pets.stream_enabled() {
+        if !s.pets.enabled(view) {
             return Ok(());
         }
-        let canvas = s.pets.canvas().unwrap_or_default();
-        s.stream.failed = false;
-        s.stream.job = Some(Job {
+        let canvas = s.pets.canvas_for(view);
+        let track = &mut s.stream.tracks[view];
+        track.failed = false;
+        track.job = Some(Job {
             id: id.clone(),
             dir: dir.clone(),
             format: format(canvas),
             last_read: None,
-            srt,
+            srt: None,
             ready: false,
-            manual: None,
         });
-        (canvas, s.stream.srt)
+        s.stream.srt.set_active(true);
+        canvas
     };
     let run = async {
         let mut browser = Browser::renderer().await?;
         let result = async {
             setup(&mut browser, canvas).await?;
-            let relay = endpoint.start(dir.path(), report);
-            let mut mux = Encoder::open(&dir, &id, canvas.fps, relay.is_some())?;
+            let tee = {
+                let mut s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
+                let input = s.stream.srt.input(dir.path());
+                let Some(job) = s.stream.tracks[view].job.as_mut().filter(|j| j.id == id) else {
+                    return Ok(());
+                };
+                job.srt = input;
+                job.srt.is_some()
+            };
+            let mut mux = Encoder::open(&dir, &id, canvas.fps, tee)?;
             let (tx, rx) = watch::channel(None);
             // Rendering is allowed to miss a frame. It cannot delay the
             // audio clock or accumulate a queue of old frames.
             let result = tokio::select! {
-                v=render(app,&id,&mut browser,canvas.fps,tx)=>v,
+                v=render(app,view,&id,&mut browser,canvas.fps,tx)=>v,
                 v=mux.pump(app,&id,rx)=>v,
             };
             let _ = mux.child.kill().await;
@@ -398,11 +480,11 @@ async fn run_stream(app: &App) -> Result<()> {
     };
     tokio::select! {
         v=run=>v,
-        v=watchdog(app,&id,&dir)=>v,
+        v=watchdog(app,view,&id,&dir)=>v,
     }
 }
 
-async fn watchdog(app: &App, id: &str, dir: &TempDir) -> Result<()> {
+async fn watchdog(app: &App, view: View, id: &str, dir: &TempDir) -> Result<()> {
     let mut last = None;
     let mut changed = Instant::now();
     loop {
@@ -415,14 +497,16 @@ async fn watchdog(app: &App, id: &str, dir: &TempDir) -> Result<()> {
         }
         {
             let mut s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
-            if !s.stream.running(id) {
+            let Some(job) = s.stream.tracks[view]
+                .job
+                .as_mut()
+                .filter(|job| job.id == id)
+            else {
                 return Ok(());
-            }
-            if last.is_some() && changed.elapsed() < Duration::from_secs(2) {
-                if let Some(job) = s.stream.job.as_mut() {
-                    job.ready = true
-                }
-                s.assistant.output.encoder_ready(id);
+            };
+            job.ready = last.is_some() && changed.elapsed() < Duration::from_secs(2);
+            if job.ready {
+                s.assistant.output.encoder_ready(MIX);
             } else {
                 s.assistant.output.expire();
             }
@@ -502,9 +586,15 @@ struct Picture {
 fn report(app: &App, id: &str, key: &str, event: Receipt) {
     if let Ok(mut s) = app.models.inner.lock() {
         let s = &mut *s;
+        if !s.stream.running(id) || s.assistant.output.frame != key {
+            return;
+        }
         let output = &mut s.assistant.output;
         let was_starting = output.state == super::Playback::Starting;
-        output.report(id, key, event);
+        match event {
+            Receipt::Ended => mix::release(output, id, true),
+            other => output.report(MIX, key, other),
+        }
         if was_starting && output.state == super::Playback::Playing {
             s.assistant.welcome.started();
             if let Some(text) = output.manual_text().map(str::to_owned) {
@@ -517,6 +607,7 @@ fn report(app: &App, id: &str, key: &str, event: Receipt) {
 
 async fn render(
     app: &App,
+    view: View,
     id: &str,
     browser: &mut Browser,
     fps: u32,
@@ -532,31 +623,33 @@ async fn render(
     let mut previous = String::new();
     loop {
         timer.tick().await;
-        let (canvas, update, cue, key, wav, walk, manual, captions) = {
+        let (canvas, update, cue, key, audio, walk, manual, captions) = {
             let mut s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
-            let Some(job) = s.stream.job.as_ref().filter(|j| j.id == id) else {
+            let s = &mut *s;
+            let Some(job) = s.stream.tracks[view].job.as_ref().filter(|j| j.id == id) else {
                 return Ok(());
             };
-            let canvas = s.pets.canvas().unwrap_or_default();
+            let canvas = s.pets.canvas_for(view);
             if job.format != format(canvas) {
                 return Ok(());
             }
             let version = s.pets.render_version();
             let update =
                 (loaded != Some(version)).then(|| (version, s.pets.overlay(), s.pets.atlas()));
-            let cue = frame(&s.assistant, id).unwrap_or(Value::Null);
+            let cue = frame(&s.assistant, MIX).unwrap_or(Value::Null);
             let key = cue["id"].as_str().unwrap_or("").to_owned();
-            let wav = if update.is_none() && cue["audio"] == true && key != previous {
-                s.assistant.output.take(id, &key)
+            // Readiness can change between the first visual frame and the
+            // other view claiming the line. Retry until this job has PCM.
+            let audio = if update.is_none()
+                && cue["audio"] == true
+                && (key != previous || pcm.is_empty())
+            {
+                s.stream.speech(&mut s.assistant.output, id, &key)
             } else {
                 None
             };
             let manual = if update.is_none() {
-                s.stream
-                    .job
-                    .as_mut()
-                    .context("encoder stopped")?
-                    .manual_frame(version)
+                s.stream.manual_frame(version)
             } else {
                 Value::Null
             };
@@ -567,14 +660,13 @@ async fn render(
             } else {
                 manual
             };
-            let s = &mut *s;
+            let lines = s.pets.captions_for(view);
             let walk = s
                 .assistant
-                .stream_walk(canvas, !manual.is_null(), s.pets.captions());
-            let version = s.pets.caption_version();
-            let captions =
-                (applied_captions != Some(version)).then(|| (version, json!(s.pets.captions())));
-            (canvas, update, cue, key, wav, walk, manual, captions)
+                .stream_walk(view, canvas, !manual.is_null(), lines);
+            let version = s.pets.caption_version(view);
+            let captions = (applied_captions != Some(version)).then(|| (version, json!(lines)));
+            (canvas, update, cue, key, audio, walk, manual, captions)
         };
         if let Some((version, manifest, atlas)) = update {
             // Keep pumping the last complete frame and its audio while the
@@ -589,10 +681,10 @@ async fn render(
             pcm = Bytes::new();
             previous.clone_from(&key);
         }
-        if let Some(wav) = wav {
-            match timeout(Duration::from_secs(3), decode(wav)).await {
-                Ok(Ok(samples)) => pcm = samples,
-                _ => {
+        if let Some(audio) = audio {
+            match audio.samples().await {
+                Some(samples) => pcm = samples,
+                None => {
                     report(app, id, &key, Receipt::Failed);
                     continue;
                 }
@@ -614,7 +706,7 @@ async fn render(
             )),
         )
         .await??;
-        let visual = (canvas, key.clone(), cell);
+        let visual = (canvas, key.clone(), cell, pcm.is_empty());
         if !builtin && last.as_ref() == Some(&visual) {
             continue;
         }
@@ -857,7 +949,7 @@ impl Encoder {
                 let s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
                 let output = &s.assistant.output;
                 if s.stream.running(id)
-                    && output.owns(id)
+                    && output.owns(MIX)
                     && output.frame == key
                     && output.clip.is_some()
                     && output.online()
@@ -923,7 +1015,10 @@ mod tests {
         wait_for_output(&app, TOKEN).await;
         let (id, dir) = {
             let s = app.models.inner.lock().unwrap();
-            let job = s.stream.job.as_ref().context("encoder missing")?;
+            let job = s.stream.tracks[View::Landscape]
+                .job
+                .as_ref()
+                .context("encoder missing")?;
             assert!(job.ready);
             (job.id.clone(), job.dir.clone())
         };
@@ -1157,7 +1252,12 @@ mod tests {
             let s = app.models.inner.lock().unwrap();
             assert!(s.assistant.owns(TOKEN));
             assert!(!s.assistant.accepts(TOKEN, version, &old));
-            assert!(s.assistant.walk.is_none() && s.assistant.displayed.is_none());
+            assert!(
+                View::ALL
+                    .into_iter()
+                    .all(|v| s.assistant.movement[v].walk.is_none())
+                    && s.assistant.displayed.is_none()
+            );
             assert_eq!(s.assistant.queued, 0);
             assert!(s.stream.running(&id));
         }
@@ -1208,7 +1308,7 @@ mod tests {
         {
             let s = app.models.inner.lock().unwrap();
             assert!(s.stream.running(&id) && s.assistant.output.online());
-            assert!(frame(&s.assistant, &id).is_none());
+            assert!(frame(&s.assistant, MIX).is_none());
         }
         clock.abort();
         let _ = clock.await;
@@ -1240,6 +1340,56 @@ mod tests {
         assert_eq!(natural, before);
         assert_eq!(super::super::spoken_line("你好"), "你好。");
         assert_eq!(super::super::spoken_line("你好！"), "你好！");
+    }
+
+    #[test]
+    fn one_offer_is_shared_but_does_not_replay_after_restart() -> Result<()> {
+        use super::super::{Playback, Prepared};
+        let mut hub = Hub::default();
+        let job = |name: &str| -> Result<Job> {
+            Ok(Job {
+                id: name.into(),
+                dir: Arc::new(tempfile::tempdir()?),
+                format: (360, 640, 15),
+                last_read: None,
+                ready: true,
+                srt: None,
+            })
+        };
+        hub.tracks[View::Landscape].job = Some(job("wide")?);
+        hub.tracks[View::Portrait].job = Some(job("tall")?);
+        let mut output = Output::default();
+        output.encoder_ready(MIX);
+        let offer = |out: &mut Output| {
+            out.present(Some(Prepared::Wav {
+                generation: out.source.as_ref().unwrap().generation.clone(),
+                bytes: Bytes::from_static(b"one synthetic line"),
+            }));
+            out.frame.clone()
+        };
+        let key = offer(&mut output);
+        let a = hub.speech(&mut output, "wide", &key).unwrap();
+        let b = hub.speech(&mut output, "tall", &key).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        output.report(MIX, &key, Receipt::Started);
+        mix::release(&mut output, "wide", true);
+        assert_eq!(output.state, Playback::Playing);
+        hub.retire(View::Landscape, &mut output);
+        hub.tracks[View::Landscape].job = Some(job("restarted")?);
+        assert!(hub.speech(&mut output, "restarted", &key).is_none());
+        assert!(hub.speech(&mut output, "wide", &key).is_none());
+        mix::release(&mut output, "tall", true);
+        assert_eq!(output.state, Playback::Ended);
+        let second = offer(&mut output);
+        assert!(hub.speech(&mut output, "restarted", &second).is_some());
+        output.report(MIX, &second, Receipt::Started);
+        hub.retire(View::Portrait, &mut output);
+        assert!(output.online() && output.pending());
+        mix::release(&mut output, "restarted", true);
+        assert_eq!(output.state, Playback::Ended);
+        hub.retire(View::Landscape, &mut output);
+        assert!(!output.online());
+        Ok(())
     }
 
     #[test]

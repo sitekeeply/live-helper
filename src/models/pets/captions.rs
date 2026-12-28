@@ -91,6 +91,8 @@ pub(crate) struct Caption {
     // Older layouts centered every line. Retain their on-disk representation.
     #[serde(default, skip_serializing_if = "Alignment::is_center")]
     align: Alignment,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    vertical: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     style: Option<LetterStyle>,
     text: String,
@@ -391,6 +393,7 @@ mod tests {
     fn line(x: u32, y: u32, width: u32, height: u32) -> Caption {
         Caption {
             align: Alignment::Center,
+            vertical: false,
             style: None,
             text: "模拟字幕".into(),
             enabled: true,

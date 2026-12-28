@@ -2,6 +2,22 @@
 (() => {
 const host = document.getElementById('live')
 const root = host.attachShadow({mode:'open'})
+function previewMarkup(prefix,name){
+ const first=prefix==='stream'
+ return `<div id="${prefix}Preview" class="video-preview" data-state="loading" role="group" aria-label="OBS ${name}预览">
+<video id="${prefix}Video" muted playsinline disablepictureinpicture disableremoteplayback preload="none" aria-label="${name}直播预览" hidden></video>
+<span class="video-label">${name}</span>
+<div id="${prefix}Notice" class="video-notice" role="status">正在读取视频流状态…</div>
+<button type="button" id="${prefix}Open" class="video-open" hidden><i data-i="screen"></i>开启 OBS ${name}流</button>
+<button type="button" id="${prefix}Toggle" class="video-control video-toggle" aria-label="暂停预览" hidden></button>
+<div id="${prefix}Sound" class="video-sound" hidden>
+<button type="button" id="${prefix}Mute" class="video-control video-mute" aria-label="开启预览声音" aria-controls="${prefix}Video"></button>
+<input type="range" min="0" max="100" step="1" id="${prefix}Volume" class="video-volume" aria-label="${name}预览音量" value="100">
+</div>
+<button type="button" id="${first?'expand':'portraitExpand'}" class="video-control video-expand" aria-expanded="false" aria-controls="${prefix}Video" aria-label="页内放大" title="页内放大" hidden><i data-i="expand"></i></button>
+${first?'<div id="petMessage" role="status"></div><div id="petLoad" hidden><span role="status"></span><button type="button" id="petRetry" hidden>重试</button></div>':''}
+</div>`
+}
 root.innerHTML = `<style>
 *{box-sizing:border-box}
 :host{display:block;--ink:#24233a;--muted:#66697e;--line:#e7e7f1;--purple:#6844e7;--soft:#f2efff;
@@ -105,31 +121,35 @@ time{font-variant-numeric:tabular-nums}
 .empty button{display:block;margin:10px auto 0;color:var(--purple);padding:5px 12px}
 .preview{border-left:1px solid var(--line);overflow:auto;overscroll-behavior:contain}
 .preview>.row,.actions,.setting{flex:none}
-#streamPreview{position:relative;flex:none;display:grid;place-items:center;isolation:isolate;overflow:hidden;border-radius:9px;background:#161721;color:white;aspect-ratio:16/9;width:100%;min-height:0;max-height:clamp(130px,27dvh,222px);margin:9px 0}
-#streamPreview.expanded{position:absolute;inset:0;aspect-ratio:auto;margin:0;max-height:none;height:100%;border-radius:0;z-index:12;background:#101116}
-#streamPreview[data-state=off],#streamPreview[data-state=unsupported]{background:#f5f5fb;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
-#streamVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
-#streamPreview .video-control{position:absolute;top:8px;color:white;background:#121324a6;border:1px solid #ffffff38;border-radius:6px;padding:5px;z-index:1;line-height:1}
-#streamPreview .video-control:hover{background:#151526e0}
-#streamPreview .video-control svg{width:17px;height:17px}
-#streamPreview .video-control:focus-visible{outline-color:white;outline-offset:1px}
-#expand{right:8px}
-#streamToggle{left:8px}
-#streamSound{position:absolute;left:43px;top:8px;display:flex;align-items:center;z-index:1;max-width:calc(100% - 88px);border-radius:6px;background:#121324a6}
-#streamPreview #streamMute{position:static;background:none}
-#streamPreview #streamMute:hover{background:#151526a6}
-#streamVolume{width:0;min-width:0;height:29px;margin:0;opacity:0;accent-color:white;cursor:pointer;padding:0;border:0}
-#streamSound:is(:hover,:focus-within) #streamVolume,#streamPreview.expanded #streamVolume{width:78px;opacity:1;margin:0 9px 0 6px}
-#streamSound[data-blocked] #streamMute::after{content:"开声音";font-size:12px}
-@media(max-width:735px){#streamPreview:not(.expanded) #streamSound{left:8px;top:auto;bottom:8px;max-width:calc(100% - 16px)}
-#streamPreview:not(.expanded) #streamSound[data-blocked] #streamMute::after{content:none}}
-#streamNotice{position:relative;grid-area:1/1;line-height:1.5;font-size:13px;text-align:center;padding:4px 10px;border-radius:6px;color:inherit;overflow-wrap:anywhere}
-#streamPreview:not([data-state=off],[data-state=unsupported]) #streamNotice{background:#101119b8}
-#streamPreview[data-state=off] #streamNotice{align-self:end;font-size:12px;color:#a33542}
-#streamOpen{grid-area:1/1;color:var(--purple);background:#fff;border-color:#dcd6f5;white-space:nowrap;font-size:13px;padding:7px 12px;gap:7px}
-#streamOpen:hover{background:var(--soft);border-color:#beaffb}
-#streamOpen svg{width:16px;height:16px}
-#streamPreview #petMessage{z-index:2;top:auto;left:8px;bottom:8px;max-width:calc(100% - 16px);max-height:60%}
+#streamPreviews{display:flex;flex-direction:column;gap:7px;flex:0 1 auto;min-height:120px;max-height:clamp(160px,calc(100dvh - 490px),450px);margin:8px 0}
+.video-preview{position:relative;flex:1 1 198px;display:grid;place-items:center;isolation:isolate;overflow:hidden;border-radius:8px;background:#161721;color:white;width:100%;min-height:54px;max-height:222px}
+.video-preview:is([data-state=off],[data-state=unsupported]){flex:0 1 72px}
+.video-preview .video-label{position:absolute;bottom:7px;right:8px;background:#121324ab;color:white;font-size:12px;line-height:20px;padding:0 6px;border-radius:4px;pointer-events:none}
+.video-preview[data-state=off] .video-label{display:none}
+.video-preview.expanded{position:absolute;inset:0;aspect-ratio:auto;margin:0;max-height:none;height:100%;border-radius:0;z-index:12;background:#101116}
+.video-preview[data-state=off],.video-preview[data-state=unsupported]{background:#f5f5fb;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.video-preview video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.video-preview .video-control{position:absolute;top:8px;color:white;background:#121324a6;border:1px solid #ffffff38;border-radius:6px;padding:5px;z-index:1;line-height:1}
+.video-preview .video-control:hover{background:#151526e0}
+.video-preview .video-control svg{width:17px;height:17px}
+.video-preview .video-control:focus-visible{outline-color:white;outline-offset:1px}
+.video-expand{right:8px}
+.video-toggle{left:8px}
+.video-sound{position:absolute;left:43px;top:8px;display:flex;align-items:center;z-index:1;max-width:calc(100% - 88px);border-radius:6px;background:#121324a6}
+.video-preview .video-mute{position:static;background:none}
+.video-preview .video-mute:hover{background:#151526a6}
+.video-volume{width:0;min-width:0;height:29px;margin:0;opacity:0;accent-color:white;cursor:pointer;padding:0;border:0}
+.video-sound:is(:hover,:focus-within) .video-volume,.video-preview.expanded .video-volume{width:78px;opacity:1;margin:0 9px 0 6px}
+.video-sound[data-blocked] .video-mute::after{content:"开声音";font-size:12px}
+@media(max-width:735px){.video-preview:not(.expanded) .video-sound{left:8px;top:auto;bottom:8px;max-width:calc(100% - 16px)}
+.video-preview:not(.expanded) .video-sound[data-blocked] .video-mute::after{content:none}}
+.video-notice{position:relative;grid-area:1/1;line-height:1.5;font-size:13px;text-align:center;padding:4px 10px;border-radius:6px;color:inherit;overflow-wrap:anywhere}
+.video-preview:not([data-state=off],[data-state=unsupported]) .video-notice{background:#101119b8}
+.video-preview[data-state=off] .video-notice{align-self:end;font-size:12px;color:#a33542}
+.video-open{grid-area:1/1;color:var(--purple);background:#fff;border-color:#dcd6f5;white-space:nowrap;font-size:13px;padding:7px 12px;gap:7px}
+.video-open:hover{background:var(--soft);border-color:#beaffb}
+.video-open svg{width:16px;height:16px}
+.video-preview #petMessage{z-index:2;top:auto;left:8px;bottom:8px;max-width:calc(100% - 16px);max-height:60%}
 #pet{width:100%;height:100%;overflow:visible}
 .actions{display:flex;gap:9px}
 .actions button{flex:1;font-size:13px;padding:6px 5px}
@@ -178,9 +198,9 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
  .console{--pad:10px}
  .grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(180px,32dvh)}
  .preview{display:grid;grid-template-columns:minmax(84px,1fr) minmax(0,1.65fr);grid-template-rows:auto auto auto auto;align-content:start;column-gap:10px;border-left:0;border-top:1px solid var(--line)}
- #streamPreview:not(.expanded){grid-column:1;grid-row:1/span 7;margin:0;height:min(155px,30dvh);aspect-ratio:auto}
- #streamOpen{font-size:12px;padding:6px;white-space:normal}
- #streamOpen svg{display:none}
+ #streamPreviews{grid-column:1;grid-row:1/span 7;margin:0;min-height:135px;max-height:none;height:min(240px,40dvh)}
+ .video-open{font-size:12px;padding:6px;white-space:normal}
+ .video-open svg,.video-label{display:none}
  .preview>.row,.preview>.setting,.actions{grid-column:2;min-width:0}
  .actions{margin-top:6px}
  .actions+.setting{margin-top:6px}
@@ -227,7 +247,7 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 @media(min-width:736px){
  .preview .actions{flex:1 1 0;min-height:32px;max-height:none;align-content:start;grid-auto-rows:max-content;scrollbar-gutter:auto}
 }
-@media(max-height:575px) and (min-width:736px){#streamPreview:not(.expanded){max-height:20dvh}}
+@media(max-height:575px) and (min-width:736px){#streamPreviews{max-height:26dvh}}
 
 #assistantBar .state:before{flex:none}
 #assistantBar button{font-size:13px;padding:4px 11px}
@@ -260,7 +280,18 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 #panel[data-obs] footer{margin-top:12px;display:flex;justify-content:flex-end;flex-wrap:wrap}
 #panel[data-obs] #fields{min-width:0}
 .obsAddress,#obsHeading{display:flex;align-items:center;gap:9px}
-#obsBar{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(150px,auto);align-items:center;gap:6px 14px;margin:12px 0 14px}
+#obsViews{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+#obsViews button{font-size:14px;padding:5px 13px;gap:7px;color:var(--muted)}
+#obsViews button::before{content:"";display:block;width:17px;height:11px;border-radius:2px;border:1.5px solid currentColor}
+#obsViews button[data-view=portrait]::before{height:16px;width:10px}
+#obsViews button[aria-pressed=true]{border-color:#c5b7fb;color:var(--purple);background:var(--soft);font-weight:600}
+#obsViews button[data-state]::after{content:"";width:7px;height:7px;background:#a9a3b4;border-radius:50%}
+#obsViews button[data-state=running]::after{background:#1a996e}
+#obsViews button:is([data-state=starting],[data-state=failed])::after{background:#b56124}
+#obsViews .obs-name{display:flex;align-items:center;gap:8px;font-size:13px;margin:0 0 0 auto;white-space:nowrap}
+#obsViews .obs-name input{width:clamp(112px,16vw,200px);margin:0;font:13px ui-monospace,monospace;padding:7px 9px}
+#obsViews .obs-name input:invalid{border-color:#ce5864}
+#obsBar{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(150px,auto);align-items:center;gap:6px 14px;margin:9px 0 12px}
 #obsBar .obsAddress{grid-column:2;min-width:0}
 #obsBar [hidden]{display:none}
 #obsBar .obsAddress label{flex:0 0 30px;font-size:13px;font-weight:600}
@@ -405,18 +436,9 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 <input type="file" id="petUpload" accept=".zip,application/zip" hidden></div>
 <div class="pet-picker"><select id="petSelect" aria-label="当前宠物" disabled><option>正在读取宠物…</option></select>
 <button id="petEdit" aria-haspopup="dialog" disabled>动作设置</button></div>
-<div id="streamPreview" data-state="loading" role="group" aria-label="OBS 视频流预览">
-<video id="streamVideo" muted playsinline disablepictureinpicture disableremoteplayback preload="none" aria-label="OBS 直播预览" hidden></video>
-<div id="streamNotice" role="status">正在读取视频流状态…</div>
-<button type="button" id="streamOpen" hidden><i data-i="screen"></i>开启 OBS 视频流</button>
-<button type="button" id="streamToggle" class="video-control" aria-label="暂停预览" hidden></button>
-<div id="streamSound" hidden>
-<button type="button" id="streamMute" class="video-control" aria-label="开启预览声音" aria-controls="streamVideo"></button>
-<input type="range" min="0" max="100" step="1" id="streamVolume" aria-label="预览音量" value="100">
-</div>
-<button type="button" id="expand" class="video-control" aria-expanded="false" aria-controls="streamVideo" aria-label="页内放大" title="页内放大" hidden><i data-i="expand"></i></button>
-<div id="petMessage" role="status"></div>
-<div id="petLoad" hidden><span role="status"></span><button type="button" id="petRetry" hidden>重试</button></div>
+<div id="streamPreviews">
+${previewMarkup('stream','横屏')}
+${previewMarkup('portrait','竖屏')}
 </div>
 <div class="actions" role="group" aria-label="发送动作到 OBS 视频流"></div>
 <button class="setting" id="petRate" aria-haspopup="dialog" disabled><i data-i="clock"></i>频率与权重<span class="end" id="petRateValue"></span><i data-i="right"></i></button>
@@ -596,7 +618,7 @@ assistantVoice.onchange=()=>{
  syncAssistant('/voice',{id:task.id,version:task.voice_version,voice_id:assistantVoice.value})
 }
 const petController=window.installLivePet?.(root,icon,()=>syncAssistant(),remember,flushPreferences)
-const streamPreview=window.installStreamPreview?.(root,icon,()=>petController.setStream(true),remember)
+const streamPreview=window.installStreamPreview?.(root,icon,view=>petController.setStream(true,undefined,view),remember)
 const logSection=$('.log')
 const eventDialog=$('#eventDialog')
 const expandEvents=$('#expandEvents')
@@ -630,18 +652,23 @@ for(const container of [startChoices,liveChoices]){
 function choices(el){
  return Object.fromEntries(Array.from(el.querySelectorAll('input'),box=>[box.name,box.checked]))
 }
+function hasWalkArea(){
+ const obs=assistant?.obs
+ return !!((!obs?.enabled||obs.landscape?.enabled!==false)&&assistant?.canvas?.walk_area||
+   obs?.portrait?.enabled&&assistant?.portrait_canvas?.walk_area)
+}
 function showChoices(el,value,voice,locked=false){
  for(const box of el.querySelectorAll('input')){
   const unavailable=box.name==='speak'&&!voice
   box.disabled=locked||unavailable
   box.checked=!unavailable&&!!(value[box.name]??(box.name==='walk'&&value.animate))
   box.parentElement.title=unavailable?'需在启动时允许 OBS 输出，并选择助理音色':
-    box.name==='walk'?(assistant?.canvas?.walk_area?'按独立几率在 OBS 范围内行走，不占用主要反馈':'需先在 OBS 设置行走范围'):
+    box.name==='walk'?(hasWalkArea()?'按独立几率在 OBS 范围内行走，不占用主要反馈':'需先在 OBS 设置行走范围'):
     box.name==='animate'?'普通动作及语音、气泡的配套动作':box.name==='bubble'?'展示文字气泡和语音字幕':'使用已选音色播报'
  }
 }
 function unavailableReason(key,task){
- if(key==='walk'&&!assistant?.canvas?.walk_area)return '未设范围'
+ if(key==='walk'&&!hasWalkArea())return '未设范围'
  if(key==='animate'&&assistant?.has_gestures===false)return '无动作'
  if(key==='speak'){
    if(!(task?task.obs:preferences?.obs))return '未开输出'
@@ -928,7 +955,8 @@ async function syncAssistant(path='',body){
    assistantControls()
    clearTimeout(feedbackPoll)
    // While visible, sample the active row independently of collection status.
-   if(!document.hidden&&(pendingLine()||assistant?.active&&window.installLivePet||$('#obsState')&&$('#panel').open||assistantConfirm.open||$('#petTiming')?.open)){
+   const starting=['landscape','portrait'].some(view=>assistant?.obs?.[view]?.status==='starting')
+   if(!document.hidden&&(starting||pendingLine()||assistant?.active&&window.installLivePet||$('#obsState')&&$('#panel').open||assistantConfirm.open||$('#petTiming')?.open)){
      feedbackPoll=setTimeout(()=>syncAssistant(),pendingLine()?250:assistant?.active?350:1100)
    }
   }
@@ -1334,7 +1362,12 @@ const defaultRole=['小满','你是主播身边的宠物搭档，温和、机灵
 $('#nameText').textContent=defaultRole[0]
 const config={
  role:['角色设定','<label>助理名称<input required maxlength="16" placeholder="输入助理名称"></label><label>角色提示词<textarea required maxlength="1980" placeholder="输入角色设定"></textarea></label><div id="roleError" role="alert"></div>','#nameText',defaultRole],
- obs:['OBS 媒体源',`<div id="obsBar"><label id="obsPower" title="切换后立即保存，服务重启后保留"><input type="checkbox" role="switch" id="obsEnabled" disabled>视频流</label>
+ obs:['OBS 媒体源',`<div id="obsViews" role="group" aria-label="选择输出画布">
+<button type="button" data-view="landscape" aria-pressed="true" disabled>横屏</button>
+<button type="button" data-view="portrait" aria-pressed="false" disabled>竖屏</button>
+<label class="obs-name">流名称<input id="obsStreamId" type="text" spellcheck="false" autocapitalize="none" autocomplete="off" maxlength="32" pattern="[a-z][a-z0-9_\\-]{0,31}" required title="以小写字母开头，限 1 至 32 个小写字母、数字、连字符或下划线" disabled></label>
+</div>
+<div id="obsBar"><label id="obsPower" title="切换后立即保存，服务重启后保留"><input type="checkbox" role="switch" id="obsEnabled" disabled>视频流</label>
 <div class="obsAddress" id="obsSrtAddress" hidden><label for="obsSrtUrl">SRT</label>
 <input id="obsSrtUrl" readonly spellcheck="false" aria-label="SRT 媒体源地址" title="OBS 媒体源 · 输入格式 mpegts"><button type="button" id="obsSrtCopy" aria-label="复制 SRT 地址">复制地址</button>
 </div><div id="obsSrtState" role="status" hidden></div>
@@ -1415,16 +1448,30 @@ function readiness(value){
 }
 function updateObsState(){
  readiness(assistant)
- const source=assistant?.obs
- streamPreview?.update(source,assistant?.canvas)
+ const mixer=assistant?.obs
+ streamPreview?.update(mixer,assistant?.canvas,assistant?.portrait_canvas)
+ const view=$('#obsViews [aria-pressed=true]')?.dataset.view||'landscape'
+ const source=mixer?.[view]?{...mixer,...mixer[view]}:mixer
  const online=source?.hls_connected??!!source?.connected
  const status=$('#obsState')
  if(status){
+  for(const button of root.querySelectorAll('#obsViews [data-view]')){
+    const state=mixer?.[button.dataset.view]?.status||'off'
+    button.dataset.state=state
+    button.title=({off:'视频流已关闭',starting:'正在启动',running:'正在编码',failed:'编码失败'})[state]||''
+  }
+  // Never copy the previous route while a rename is being saved.
+  const confirmed=!!source&&source.supported!==false&&(source.stream_id
+    ?$('#obsStreamId').value===source.stream_id
+    :view==='landscape')
+  const address=confirmed?location.origin+(source.url||'/stream.m3u8'):''
+  $('#obsCopy').disabled=!confirmed
+  if($('#obsUrl').value!==address)$('#obsUrl').value=address
   const srt=source?.srt
   const link=$('#obsSrtUrl'), indicator=$('#obsSrtState')
   $('#obsSrtAddress').hidden=indicator.hidden=!srt||srt.status==='disabled'
   if(srt){
-   const url=srt.url||''
+    const url=confirmed?srt.url||'':''
    if(link.value!==url)link.value=url
    $('#obsSrtCopy').disabled=!url
    const labels={off:'视频流已关闭',starting:'正在启动',listening:'等待 OBS 连接',connected:'OBS 已连接',
@@ -1462,7 +1509,6 @@ function updateObsState(){
 let canvasEditor
 function setupObsPanel(){
  const input=$('#obsUrl'), note=$('#obsCopyNote')
- input.value=location.origin+'/stream.m3u8'
  if(['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(location.hostname))input.title='当前地址仅适用于本机'
  function copyAddress(field,kind){
    return async()=>{
@@ -1486,8 +1532,10 @@ function setupObsPanel(){
  const art=$('#obsPetArt').attachShadow({mode:'open'})
  const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,Math.round(v)))
  let draft,defaults,revision,drag,submitting=false,canvasTimer,canvasTask,savedCanvas
+ const views=root.querySelectorAll('#obsViews [data-view]'),streamId=$('#obsStreamId')
+ let view='landscape',library
  const captions=window.installCaptionEditor($,box,clamp,draw)
- const snapshotKey=()=>JSON.stringify([draft,captions.values()])
+ const snapshotKey=()=>JSON.stringify([draft,captions.values(),streamId.value])
  let captionEditing=false,localIssue=''
  const hint=$('#obsCapHint')
  function showSave(){
@@ -1503,15 +1551,15 @@ function setupObsPanel(){
        while(snapshotKey()!==savedCanvas){
          if(localIssue){error.textContent=localIssue;return false}
          if((captions.editing()||drag)&&active()&&!submitting)return false
-         const [snapshot,lines]=structuredClone([draft,captions.values()])
+         const [snapshot,lines,name]=structuredClone([draft,captions.values(),streamId.value])
          const area=snapshot.walk_area
          if(area&&area.width===snapshot.size&&area.height===snapshot.size){
            error.textContent='行走范围过小'
            return false
          }
-         const value=await petController.arrange(snapshot,revision,lines)
-         revision=value.revision
-         savedCanvas=JSON.stringify([snapshot,lines])
+         library=await petController.arrange(snapshot,revision,lines,view,name)
+         revision=library.revision
+         savedCanvas=JSON.stringify([snapshot,lines,name])
        }
        error.textContent=''
        return true
@@ -1527,7 +1575,7 @@ function setupObsPanel(){
  function queueCanvas(){
     clearTimeout(canvasTimer)
     if(!submitting&&!drag&&!captions.editing()&&!localIssue&&draft&&snapshotKey()!==savedCanvas)
-       canvasTimer=setTimeout(saveCanvas,captionEditing?560:320)
+       canvasTimer=setTimeout(saveCanvas,streamId.matches(':focus')?800:captionEditing?560:320)
     showSave()
  }
  const power=$('#obsEnabled')
@@ -1539,13 +1587,20 @@ function setupObsPanel(){
    error.textContent=''
    try{
      if(canvasTask)await canvasTask
+     const savedName=(view==='portrait'?library.portrait:library).stream_id
+     if(enabled&&streamId.value!==savedName&&!await saveCanvas()){
+       power.checked=false
+       return
+     }
      clearTimeout(canvasTimer)
-     const saved=await petController.setStream(enabled,revision)
+     const saved=await petController.setStream(enabled,revision,view)
+     library=saved
      revision=saved.revision
-     power.checked=saved.stream_enabled
+     power.checked=(view==='portrait'?saved.portrait:saved).stream_enabled
      if(active()){
-       if(assistant?.obs&&assistant.obs.enabled!==enabled){
-         assistant.obs={...assistant.obs,enabled,status:enabled?'starting':'off',encoding:false,connected:false}
+       const source=assistant?.obs?.[view]||assistant?.obs
+       if(source&&source.enabled!==enabled){
+         Object.assign(source,{enabled,status:enabled?'starting':'off',encoding:false,connected:false})
        }
        updateObsState()
      }
@@ -1722,7 +1777,7 @@ function setupObsPanel(){
    showArea()
    captions.update(r,captionEditing)
    if(localIssue&&error.textContent===localIssue)error.textContent=''
-   localIssue=captions.problem()
+   localIssue=nameIssue()||captions.problem()
    if(localIssue)error.textContent=localIssue
    width.value=r.width;height.value=r.height;color.value=r.color;fps.value=String(r.fps)
    size.max=scale.max=limit
@@ -1778,7 +1833,7 @@ function setupObsPanel(){
  x.onchange=()=>{if(x.value){draft.x=x.valueAsNumber;draw()}}
  y.onchange=()=>{if(y.value){draft.y=y.valueAsNumber;draw()}}
  $('#obsCenter').onclick=()=>{const b=draft.walk_area||full();draft.x=b.x+(b.width-draft.size)/2;draft.y=b.y+(b.height-draft.size)/2;draw()}
- $('#obsReset').onclick=()=>{lastArea=null;captions.resize(draft,defaults);draft={...defaults};error.textContent='';draw()}
+ $('#obsReset').onclick=()=>{lastArea=null;captions.resize(draft,defaults);draft=structuredClone(defaults);error.textContent='';draw()}
  pet.onkeydown=zone.onkeydown=e=>{
    if(!draft||submitting)return
    const move={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]
@@ -1851,22 +1906,68 @@ function setupObsPanel(){
      power.disabled=assistant?.obs?.supported===false
    }
  }
+ function loadView(data,next){
+   const config=next==='portrait'?data.portrait:data
+   if(!config)throw new Error('未收到竖屏配置，请刷新页面')
+   view=next
+   library=data
+   revision=data.revision
+   lastArea=null
+   localIssue=error.textContent=note.textContent=''
+   for(const button of views){
+     button.disabled=false
+     button.setAttribute('aria-pressed',String(button.dataset.view===view))
+   }
+   streamId.disabled=false
+   streamId.value=config.stream_id||view
+   draft=structuredClone(config.canvas)
+   defaults=view==='portrait'?data.portrait_default:data.canvas_default
+   captions.load(config.captions)
+   savedCanvas=snapshotKey()
+   power.checked=!!config.stream_enabled
+   power.setAttribute('aria-label',(view==='portrait'?'竖屏':'横屏')+'视频流')
+   power.disabled=assistant?.obs?.supported===false
+   updateObsState()
+   draw()
+ }
+ for(const button of views)button.onclick=async()=>{
+   const next=button.dataset.view
+   if(!draft||submitting||next===view||drag||captions.editing())return
+   if(!streamId.reportValidity())return
+   endTrial()
+   submitting=true
+   streamId.disabled=power.disabled=apply.disabled=$('#close').disabled=$('#obsControls').disabled=true
+   try{
+     if(await saveCanvas()&&active())loadView(library,next)
+   }catch(e){error.textContent=e.message}
+   finally{
+     submitting=false
+     streamId.disabled=apply.disabled=$('#close').disabled=$('#obsControls').disabled=false
+     power.disabled=assistant?.obs?.supported===false
+   }
+ }
+ streamId.oninput=()=>{
+   if(!draft)return
+   note.textContent=''
+   draw()
+   updateObsState()
+ }
+ streamId.onchange=()=>{if(draft&&!localIssue&&!submitting)saveCanvas()}
+ function nameIssue(){
+   if(!/^[a-z][a-z0-9_-]{0,31}$/.test(streamId.value))return streamId.title
+   const other=view==='portrait'?library?.stream_id:library?.portrait?.stream_id
+   return streamId.value===other?'横屏和竖屏的流名称不能相同':''
+ }
  async function init(){
    if(!petController?.readCanvas)throw new Error('请刷新控制台后再打开画布。')
    const data=await petController.readCanvas()
    if(!active())return
    if(data.blocked)throw new Error('宠物配置不可读，请检查服务端存储。')
-   draft=structuredClone(data.canvas)
-   captions.load(data.captions)
-   savedCanvas=snapshotKey()
    $('#obsKeyPreview').checked=!!preferences?.key_preview
    box.toggleAttribute('data-key',!!preferences?.key_preview)
    asset={id:data.selected}
-   defaults=data.canvas_default
    fps.replaceChildren(...data.fps_options.map(v=>new Option(v+' fps',String(v))))
-   revision=data.revision
-   power.checked=!!data.stream_enabled
-   power.disabled=assistant?.obs?.supported===false
+   loadView(data,view)
    let icon
    if(data.selected==='builtin'){
      icon=$('#petSample #pet').cloneNode(true)
@@ -1882,7 +1983,6 @@ function setupObsPanel(){
    icon.style.width=icon.style.height='100%'
    art.replaceChildren(icon)
    $('#obsControls').disabled=apply.disabled=false
-   draw()
  }
  init().catch(e=>{if(active()){error.textContent=e.message;readout.textContent='无法读取布局'}})
 }

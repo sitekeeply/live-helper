@@ -78,6 +78,55 @@ class MediaSource(unittest.TestCase):
         return {**dict(fill="gradient", width=5, stroke="#251854", direction="diagonal",
                        end_color="#4477ff", shade="shadow"), **patch}
 
+    def test_separate_layout_ids_migration_and_restart(self):
+        initial = self.api("/pets")
+        legacy = self.api("/pets/canvas", dict(revision=initial["revision"], canvas=initial["canvas"],
+                                               captions=[self.caption()]))
+        server = self.fixture.service
+        server.stop()
+        path = server.root / "data" / "pets" / "library.json"
+        old = json.loads(path.read_text(encoding="utf-8"))
+        del old["stream_id"], old["portrait"]
+        path.write_text(json.dumps(old), encoding="utf-8")
+        server.start()
+        state = self.api("/pets")
+        self.assertFalse(state["blocked"])
+        self.assertEqual((state["canvas"], state["captions"]), (legacy["canvas"], legacy["captions"]))
+        self.assertEqual(state["stream_id"], "landscape")
+        self.assertFalse(state["portrait"]["stream_enabled"])
+        self.assertEqual(state["portrait"]["captions"], [])
+        canvas = state["portrait"]["canvas"]
+        self.assertEqual((canvas["width"], canvas["height"]), (1080, 1920))
+        cmd = dict(view="portrait", revision=state["revision"], canvas=canvas,
+                   captions=[self.caption(text="竖屏测试", vertical=True,
+                                          rect=dict(x=0, y=0, width=100, height=1920))])
+        for name in ["", "landscape", "1phone", "a" * 33, "a?b", "../x", "a&preview=1"]:
+            self.api("/pets/canvas", dict(cmd, stream_id=name), 400)
+        self.api("/pets/canvas", dict(cmd, view="other"), 422)
+        self.api("/pets/stream", dict(view="other", enabled=True, revision=state["revision"]), 422)
+        self.assertEqual(self.api("/pets"), state)
+        changed = self.api("/pets/canvas", dict(cmd, stream_id="phone-2"))
+        self.api("/pets/canvas", cmd, 409)
+        self.assertEqual(changed["canvas"], legacy["canvas"])
+        self.assertEqual(changed["captions"], legacy["captions"])
+        changed = self.api("/pets/canvas", dict(revision=changed["revision"],
+                           canvas=state["canvas"], stream_id="desk"))
+        server.stop()
+        server.start()
+        saved = self.api("/pets")
+        self.assertEqual(saved["portrait"], changed["portrait"])
+        self.assertEqual(saved["portrait"]["stream_id"], "phone-2")
+        self.assertEqual(saved["portrait"]["captions"], cmd["captions"])
+        if os.name == "posix":
+            source = self.api("/assistant")["obs"]
+            self.assertEqual(source["landscape"]["url"], "/stream.m3u8?streamid=desk")
+            self.assertEqual(source["portrait"]["url"], "/stream.m3u8?streamid=phone-2")
+            for url in ["/stream.m3u8", source["landscape"]["url"], source["portrait"]["url"]]:
+                self.assertEqual(self.http(url)[0], 503)
+                self.assertEqual(self.http(url, **{"Sec-Fetch-Site": "cross-site"})[0], 403)
+            self.assertEqual(self.http("/stream.m3u8?streamid=portrait")[0], 404)
+            self.assertEqual(self.http("/stream.m3u8?streamid=desk&streamid=phone-2")[0], 400)
+
     def test_caption_validation_route_revision_and_restart(self):
         state = self.api("/pets")
         self.assertEqual(state["captions"], [])
@@ -96,7 +145,8 @@ class MediaSource(unittest.TestCase):
                       dict(color="red;url(external)"), dict(rect=dict(x=0,y=0,width=641,height=25)),
                       dict(rect=dict(x=1,y=148,width=95,height=50))]:
             self.api("/pets/canvas", dict(cmd, captions=[{**line, **patch}]), 400)
-        for patch in [dict(effect="bad"), dict(align="outside"), dict(url="unused"), dict(background="other")]:
+        for patch in [dict(effect="bad"), dict(align="outside"), dict(vertical="yes"),
+                      dict(url="unused"), dict(background="other")]:
             self.api("/pets/canvas", dict(cmd, captions=[{**line, **patch}]), 422)
         for patch in [dict(stroke="red"), dict(width=17), dict(width=0, fill="hollow"),
                       dict(end_color="#ff00gg")]:

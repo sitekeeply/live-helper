@@ -20,7 +20,8 @@ window.liveCaptionFields=`
 #obsControls #captionTools .cap-align button[aria-pressed=true]{z-index:1;color:#5935cf;background:var(--soft);border-color:#a994f6;font-weight:600}
 #obsControls #captionTools .cap-align button:focus-visible{z-index:2}
 #obsControls #captionTools #capText{margin:0}
-#obsControls #captionTools #capVisible{display:flex;align-items:center;gap:6px;flex:none}
+#obsControls #capTextAlign[data-vertical] svg{transform:rotate(90deg)}
+#obsControls #captionTools :is(#capVisible,#capWriting){display:flex;align-items:center;gap:6px;flex:none}
 #obsControls #obsCaptionUndo{font-size:13px;color:var(--purple);border:none;background:none}
 #obsControls #capBlank{display:grid;flex:1;place-content:center;text-align:center;color:var(--muted);font-size:13px}
 #obsCanvas[data-caption-edit] :is(#obsPet,#obsWalkBox){pointer-events:none;outline:none;background:none;visibility:visible;box-shadow:none}
@@ -80,6 +81,7 @@ window.liveCaptionFields=`
 <fieldset id="captionTools" hidden disabled>
  <div class="row">
    <input id="capText" type="text" placeholder="输入字幕文字" aria-label="字幕文字" autocomplete="off" spellcheck="false">
+   <label class="walk-option" id="capWriting"><input type="checkbox" id="capVertical">竖排</label>
    <label class="walk-option" id="capVisible"><input type="checkbox" id="capEnabled">显示</label>
  </div>
  <div class="row">
@@ -247,7 +249,7 @@ window.installCaptionEditor=($,box,clamp,changed)=>{
  const layer=window.createCaptionLayer(host,true)
  const coords={x:$('#capX'),y:$('#capY'),width:$('#capWidth'),height:$('#capHeight')}
  const fields={font_size:$('#capFont'),effect:$('#capEffect'),color:$('#capColor'),
-   seconds:$('#capSeconds'),background:$('#capBackground'),enabled:$('#capEnabled')}
+   seconds:$('#capSeconds'),background:$('#capBackground'),enabled:$('#capEnabled'),vertical:$('#capVertical')}
  const textButtons=$('#capTextAlign').querySelectorAll('button')
  const boxButtons=$('#capBoxAlign').querySelectorAll('button')
  const anchors=r=>({left:0,center:Math.round((canvas.width-r.width)/2),right:canvas.width-r.width})
@@ -256,7 +258,7 @@ window.installCaptionEditor=($,box,clamp,changed)=>{
  const current=()=>lines[selected]
  const looks=installLooks($,current,changed)
  const values=()=>lines.filter(v=>v.text.trim())
- const load=list=>{lines=structuredClone(list||[]);selected=lines.length?0:-1}
+ const load=list=>{lines=structuredClone(list||[]);selected=lines.length?0:-1;removed=null;labels=''}
  const home=()=>({x:canvas.x,y:canvas.y,width:canvas.size,height:canvas.size})
  const crosses=(r,b)=>r.x<b.x+b.width+4&&r.x+r.width+4>b.x&&r.y<b.y+b.height+4&&r.y+r.height+4>b.y
  function problem(){
@@ -320,7 +322,16 @@ window.installCaptionEditor=($,box,clamp,changed)=>{
      }
      fields.seconds.disabled=item.effect==='still'
      const positions=anchors(r)
-     for(const b of textButtons)b.setAttribute('aria-pressed',String(b.dataset.align===(item.align||'center')))
+     $('#capTextAlign').toggleAttribute('data-vertical',!!item.vertical)
+     const direction=item.vertical?{left:'靠上',center:'居中',right:'靠下'}:{left:'靠左',center:'居中',right:'靠右'}
+     const scroll=fields.effect.querySelector('[value=scroll]')
+     const label=item.vertical?'向上滚动':'向左滚动'
+     if(scroll.textContent!==label)scroll.textContent=label
+     for(const b of textButtons){
+       b.title='文字在字幕框内'+direction[b.dataset.align]
+       b.setAttribute('aria-label',b.title)
+       b.setAttribute('aria-pressed',String(b.dataset.align===(item.align||'center')))
+     }
      for(const b of boxButtons){
        b.disabled=r.width===canvas.width
        b.setAttribute('aria-pressed',String(!b.disabled&&r.x===positions[b.dataset.align]))
@@ -422,7 +433,8 @@ window.installCaptionEditor=($,box,clamp,changed)=>{
  for(const [key,node] of Object.entries(fields)){
    const change=()=>{
       const item=current()
-      if(node.type==='checkbox')item[key]=node.checked
+      if(key==='vertical'&&!node.checked)delete item.vertical
+      else if(node.type==='checkbox')item[key]=node.checked
       else if(node.type==='number'){if(node.value)item[key]=clamp(node.valueAsNumber,+node.min,+node.max)}
       else item[key]=node.value
       if(key==='effect'&&item.effect==='flow'){
