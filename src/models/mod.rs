@@ -352,6 +352,7 @@ impl Models {
         Ok(state)
     }
     fn commit(&self, state: &mut Runtime, saved: storage::Saved) -> R<()> {
+        state.preferences.check_target(&saved)?;
         storage::save(&self.data, &saved).map_err(|_| internal())?;
         state.saved = saved;
         state.revision = id();

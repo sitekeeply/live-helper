@@ -11,6 +11,61 @@ const english = {
   'Live Helper · 直播控制台': 'Live Helper · Live console',
   '控制台': 'Console',
   '直播助理': 'Live assistant',
+  '访客管理': 'Visitors',
+  '筛选访客': 'Filter visitors',
+  '全部': 'All',
+  '进场过': 'Entered',
+  '发言过': 'Chatted',
+  '主播本人': 'Host',
+  '已忽略': 'Ignored',
+  '仅看本场': 'This broadcast',
+  '搜索昵称或别名': 'Search name or alias',
+  '刷新访客': 'Refresh visitors',
+  '访客列表': 'Visitor list',
+  '昵称': 'Nickname',
+  '别名': 'Alias',
+  '进场': 'Entries',
+  '发言': 'Chats',
+  '总场次': 'Shows',
+  '最近互动': 'Last seen',
+  '忽略反馈': 'Ignore',
+  '操作': 'Actions',
+  '上一页': 'Previous page',
+  '下一页': 'Next page',
+  '编辑访客': 'Edit visitor',
+  '留空使用原昵称': 'Leave blank to use the nickname',
+  '助理和点名欢迎会使用这个称呼。': 'The assistant will use this name in replies and greetings.',
+  '进场不欢迎，发言时标明主播身份。': 'Skip greetings and identify their chat messages as the host’s.',
+  '保留记录，不向助理发送，也不触发即时欢迎。': 'Keep the record, skip greetings and exclude their events from the assistant’s input.',
+  '跨场按昵称匹配': 'Match this nickname across broadcasts',
+  '同一房间中，没有账号标识且昵称相同的访客都会使用这些设置。': 'Applies to all visitors in this room with this exact nickname and no account ID.',
+  '保存设置': 'Save settings',
+  '未显示昵称': 'No nickname',
+  '账号': 'Account',
+  '同名规则': 'Name rule',
+  '本场昵称': 'Name in broadcast',
+  '单次记录': 'Single event',
+  '无法读取访客，请重试': 'Unable to load visitors. Try again.',
+  '首次记录 {0}': 'First seen {0}',
+  '设置别名': 'Set alias',
+  '设置 {0} 的别名': 'Set alias for {0}',
+  '共 {0} 条记录': '{0} records',
+  '请先在直播助理中设置房间': 'Set up a room in Live assistant first.',
+  '当前未采集，取消仅看本场可查看历史记录': 'Collection is off. Clear This broadcast to see past records.',
+  '没有符合条件的访客': 'No matching visitors',
+  '还没有进场或发言记录': 'No entries or chats recorded yet.',
+  '按账号匹配，改名后仍生效。': 'Matched by account, even after a name change.',
+  '未获得账号标识，默认只匹配该场次的同名记录。': 'No account ID. By default this only matches the same name in this broadcast.',
+  '没有昵称或账号标识，只能修改这条记录。': 'No name or account ID. Settings apply to this event only.',
+  '保存失败，请重试': 'Could not save. Try again.',
+  '设置已保存': 'Settings saved',
+  '这条访客记录已不可用': 'This visitor is no longer available.',
+  '访客设置或直播间已变化，请刷新后重试': 'The room or settings changed. Refresh and try again.',
+  '访客记录不可用，请检查数据目录和磁盘空间': 'Visitor records unavailable. Check the data directory and disk space.',
+  '别名中不能有换行或控制字符': 'Remove line breaks and control characters from the alias.',
+  '别名最多 24 个字': 'Use at most 24 characters.',
+  '搜索内容过长': 'Search text is too long.',
+  '此记录不能按昵称匹配': 'This record cannot be matched by nickname.',
   '音色控制台': 'Voice console',
   '音色工作台': 'Voice Workbench',
   '连接中': 'Connecting',
@@ -249,19 +304,23 @@ function installationMessage(message) {
 }
 
 // Run once before loading any user text, transcripts, filenames or custom engine names.
-function localizePage() {
+function localizeElements(root) {
   if (locale === 'en') {
-    document.title = t(document.title);
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const key = node.data.trim();
       if (Object.hasOwn(english, key)) node.data = node.data.replace(key, t(key));
     }
     for (const attr of ['aria-label', 'placeholder', 'title']) {
-      for (const el of document.querySelectorAll('[' + attr + ']')) {
+      for (const el of root.querySelectorAll('[' + attr + ']')) {
         el.setAttribute(attr, t(el.getAttribute(attr)));
       }
     }
   }
+}
+
+function localizePage() {
+  document.title = t(document.title);
+  localizeElements(document.body);
   document.documentElement.classList.add('localized');
 }

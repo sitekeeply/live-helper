@@ -13,7 +13,7 @@
   }
   const check=(ok,label)=>{if(!ok)throw new Error(label)}
   const wait=(ms=35)=>new Promise(resolve=>setTimeout(resolve,ms))
-  const prefs={revision:'p',settings:{room_id:'',voice_id:'',role:null,obs:false,tab:'all',feedback:{walk:true,speak:true,bubble:true,animate:true},feedback_weights:{walk:50,animate:30,speak:10,bubble:10}}}
+  const prefs={revision:'p',default_role:{name:'小满',prompt:'你是主播的宠物搭档。\n用短句回应。'},settings:{room_id:'',voice_id:'',role:null,obs:false,tab:'all',feedback:{walk:true,speak:true,bubble:true,animate:true},feedback_weights:{walk:50,animate:30,speak:10,bubble:10}}}
   const live={canvas:{walk_area:{width:1920,height:1080}},revision:'first',provider:'codex',name:'Codex',model:'default',rows:[],active:null,gap_ms:3000}
   const pet={revision:'1',selected:'builtin',pets:[{id:'builtin',name:'耳机猫'}],
     timing:{interval:12,gap_ms:3000},manifest:{name:'耳机猫',columns:6,rows:1,anchor:[50,100],bubble:[50,8],actions:[

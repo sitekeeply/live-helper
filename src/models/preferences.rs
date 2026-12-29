@@ -1,4 +1,5 @@
-//! Desk preferences only. Never persist consent, run state, credentials or events.
+//! Desk preferences and room-scoped start rules. Never save credentials,
+//! live run IDs, model sessions or audience events here.
 use super::{
     bad, conflict,
     decision::{Feedback, FeedbackWeights},
@@ -13,6 +14,31 @@ use std::{
 };
 
 const FILE: &str = "live-settings.json";
+const DEFAULT_NAME: &str = "小满";
+const DEFAULT_PROMPT:&str = "你是主播身边的宠物搭档，温和、机灵，有点俏皮。\n说话像跟熟人聊天，爱用短句。遇到下班来放松的观众，你会轻声说“辛苦啦，先坐会儿”。";
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Target {
+    pub provider: String,
+    pub model: String,
+}
+
+impl Target {
+    fn matches(&self, saved: &super::storage::Saved) -> bool {
+        saved.selected.as_deref() == Some(&self.provider)
+            && saved
+                .connections
+                .get(&self.provider)
+                .is_some_and(|profile| {
+                    profile.model == self.model
+                        && profile
+                            .sessions
+                            .get(&self.model)
+                            .is_some_and(|v| v.turns > 0)
+                })
+    }
+}
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +54,7 @@ enum Tab {
     All,
     Join,
     Chat,
+    Gift,
     Assistant,
 }
 
@@ -35,6 +62,15 @@ enum Tab {
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     room_id: String,
+    room_check_enabled: bool,
+    room_check_seconds: u64,
+    auto_collect: bool,
+    auto_assistant: Option<Target>,
+    // Only the stopped broadcast is held. Neither field leaves the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collect_hold: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assistant_hold: Option<String>,
     role: Option<Role>,
     voice_id: String,
     obs: bool,
@@ -49,11 +85,19 @@ struct Settings {
     audition_voice_id: String,
     audition_emotion: String,
     voice_studio: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    visitor_page: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             room_id: String::new(),
+            room_check_enabled: true,
+            room_check_seconds: crate::collection::DEFAULT_SECONDS,
+            auto_collect: false,
+            auto_assistant: None,
+            collect_hold: None,
+            assistant_hold: None,
             role: None,
             voice_id: String::new(),
             obs: false,
@@ -68,11 +112,27 @@ impl Default for Settings {
             audition_voice_id: String::new(),
             audition_emotion: crate::data::EMOTIONS[0].0.into(),
             voice_studio: false,
+            visitor_page: false,
         }
     }
 }
 impl Settings {
+    fn schedule(&self) -> crate::collection::Schedule {
+        crate::collection::Schedule {
+            enabled: self.room_check_enabled,
+            seconds: self.room_check_seconds,
+            auto_collect: self.auto_collect,
+            held_session: self.collect_hold.clone(),
+        }
+    }
+
     fn validate(&self) -> R<()> {
+        if !(15..=3600).contains(&self.room_check_seconds) {
+            return Err(bad("检测间隔应为 15 至 3600 秒的整数"));
+        }
+        if self.room_id.is_empty() && (self.auto_collect || self.auto_assistant.is_some()) {
+            return Err(bad("自动启动前请先设置房间号"));
+        }
         if !self.feedback_weights.valid() {
             return Err(bad("反馈权重须为 0 至 100 的整数"));
         }
@@ -169,7 +229,6 @@ impl Preferences {
     pub(super) fn voice_id(&self) -> &str {
         &self.settings.voice_id
     }
-    #[cfg(unix)]
     pub(super) fn feedback(&self) -> Feedback {
         self.settings.feedback
     }
@@ -193,15 +252,74 @@ impl Preferences {
         self.settings
             .role
             .as_ref()
-            .map_or("小满", |r| r.name.as_str())
+            .map_or(DEFAULT_NAME, |r| r.name.as_str())
     }
     fn view(&self) -> R<Json<Value>> {
         if self.blocked {
             return Err(internal());
         }
-        Ok(Json(
-            json!({"revision":self.revision,"settings":self.settings}),
-        ))
+        let mut settings = json!(&self.settings);
+        if let Some(fields) = settings.as_object_mut() {
+            fields.remove("collect_hold");
+            fields.remove("assistant_hold");
+        }
+        Ok(Json(json!({"revision":self.revision,"settings":settings,
+            "room_monitor_available":crate::collection::monitoring_available(),
+            "default_role":{"name":DEFAULT_NAME,"prompt":DEFAULT_PROMPT}})))
+    }
+    pub(super) fn output_enabled(&self) -> bool {
+        self.settings.obs
+    }
+    pub(super) fn auto_target(&self, run: &crate::collection::Run) -> Option<&Target> {
+        let (room, session) = run.target();
+        if self.blocked
+            || self.settings.room_id != room
+            || self.settings.assistant_hold.as_deref() == Some(session)
+        {
+            return None;
+        }
+        self.settings.auto_assistant.as_ref()
+    }
+    pub(super) fn startup_role(&self) -> String {
+        self.role_text()
+            .unwrap_or_else(|| format!("你叫{DEFAULT_NAME}。\n{DEFAULT_PROMPT}"))
+    }
+    // Replacing a credential clears test sessions. Neither a different
+    // destination nor a newly authorized account inherits a prior grant.
+    pub(super) fn check_target(&mut self, saved: &super::storage::Saved) -> R<()> {
+        if self
+            .settings
+            .auto_assistant
+            .as_ref()
+            .is_some_and(|a| !a.matches(saved))
+        {
+            let mut next = self.settings.clone();
+            next.auto_assistant = None;
+            next.assistant_hold = None;
+            self.save(next)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn hold(&mut self, run: &crate::collection::Run, assistant: bool) {
+        let (room, session) = run.target();
+        if self.settings.room_id != room || self.blocked {
+            return;
+        }
+        let mut next = self.settings.clone();
+        if assistant && next.auto_assistant.is_some() {
+            next.assistant_hold = Some(session.to_owned());
+        } else if !assistant && next.auto_collect {
+            next.collect_hold = Some(session.to_owned());
+        } else {
+            return;
+        }
+        // Stopping must still succeed if the preference file becomes read-only.
+        if self.save(next.clone()).is_err() {
+            self.settings = next;
+            self.revision = id();
+            eprintln!("Could not persist manual stop for the current broadcast");
+        }
     }
     fn save(&mut self, next: Settings) -> R<()> {
         if self.blocked {
@@ -262,6 +380,11 @@ impl Preferences {
 pub struct Patch {
     revision: String,
     room_id: Option<String>,
+    room_check_enabled: Option<bool>,
+    room_check_seconds: Option<u64>,
+    auto_collect: Option<bool>,
+    auto_assistant: Option<bool>,
+    model_revision: Option<String>,
     role: Option<Role>,
     voice_id: Option<String>,
     obs: Option<bool>,
@@ -276,12 +399,19 @@ pub struct Patch {
     audition_voice_id: Option<String>,
     audition_emotion: Option<String>,
     voice_studio: Option<bool>,
+    visitor_page: Option<bool>,
 }
 
 pub(crate) fn restore_room(app: &App) -> R<()> {
     let s = app.models.inner.lock().map_err(|_| internal())?;
-    app.collector
-        .configure_room(&s.preferences.settings.room_id)
+    let cfg = &s.preferences.settings;
+    app.collector.configure_room(&cfg.room_id, cfg.schedule())
+}
+
+pub(crate) fn hold_collection(app: &App, run: &crate::collection::Run) {
+    if let Ok(mut s) = app.models.inner.lock() {
+        s.preferences.hold(run, false);
+    }
 }
 
 pub async fn status(State(app): State<App>) -> R<Json<Value>> {
@@ -323,10 +453,61 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
     {
         return Err(conflict());
     }
-    let prefs = &mut s.preferences;
-    let mut next = prefs.settings.clone();
+    let changes_room = cmd.room_id.is_some()
+        || cmd.room_check_enabled.is_some()
+        || cmd.room_check_seconds.is_some()
+        || cmd.auto_collect.is_some();
+    if cmd.auto_assistant != Some(true) && cmd.model_revision.is_some() {
+        return Err(bad("请核对自动启动的模型配置"));
+    }
+    if (cmd.auto_collect == Some(true) || cmd.auto_assistant == Some(true))
+        && cmd.room_id.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(bad("请同时确认自动启动的房间号"));
+    }
+    let mut next = s.preferences.settings.clone();
     if let Some(room) = cmd.room_id {
-        next.room_id = room
+        if room != next.room_id {
+            next.auto_collect = false;
+            next.auto_assistant = None;
+            next.collect_hold = None;
+            next.assistant_hold = None;
+        }
+        next.room_id = room;
+    }
+    if let Some(enabled) = cmd.room_check_enabled {
+        next.room_check_enabled = enabled
+    }
+    if let Some(seconds) = cmd.room_check_seconds {
+        next.room_check_seconds = seconds
+    }
+    if let Some(enabled) = cmd.auto_collect {
+        if enabled != next.auto_collect {
+            next.collect_hold = None
+        }
+        next.auto_collect = enabled;
+    }
+    let mut start_now = false;
+    if let Some(enabled) = cmd.auto_assistant {
+        next.assistant_hold = None;
+        next.auto_assistant = if enabled {
+            if cmd.model_revision.as_deref() != Some(&s.revision) {
+                return Err(conflict());
+            }
+            let hint = app.models.assistant_hint(&s);
+            if !hint.is_empty() {
+                return Err(bad(hint));
+            }
+            let provider = s.saved.selected.as_ref().ok_or_else(conflict)?;
+            let profile = s.saved.connections.get(provider).ok_or_else(conflict)?;
+            start_now = !s.assistant.running();
+            Some(Target {
+                provider: provider.clone(),
+                model: profile.model.clone(),
+            })
+        } else {
+            None
+        };
     }
     if let Some(role) = cmd.role {
         next.role = Some(role)
@@ -368,10 +549,19 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
         next.audition_emotion = emotion
     }
     if let Some(studio) = cmd.voice_studio {
-        next.voice_studio = studio
+        next.voice_studio = studio;
+        if studio {
+            next.visitor_page = false;
+        }
     }
-    prefs.save(next)?;
-    if !prefs.instant_join() {
+    if let Some(show) = cmd.visitor_page {
+        next.visitor_page = show;
+        if show {
+            next.voice_studio = false;
+        }
+    }
+    s.preferences.save(next)?;
+    if !s.preferences.instant_join() {
         s.assistant.cancel_greeting();
     }
     if cmd.instant_join == Some(false) {
@@ -380,8 +570,17 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
         s.assistant.welcome.cancel();
     }
     let prefs = &s.preferences;
-    if _room_guard.is_some() {
-        app.collector.configure_room(&prefs.settings.room_id)?;
+    if changes_room {
+        app.collector
+            .configure_room(&prefs.settings.room_id, prefs.settings.schedule())?;
     }
-    prefs.view()
+    let response = prefs.view()?;
+    drop(s);
+    drop(_room_guard);
+    if start_now {
+        if let Some(run) = app.collector.active_id()? {
+            super::assistant::start_if_enabled(&app, &run);
+        }
+    }
+    Ok(response)
 }

@@ -1,4 +1,4 @@
-//! One manually started subscription per capture. The player monitors the HLS mix.
+//! One explicitly authorized subscription per capture. The player monitors the HLS mix.
 //! Only the current, explicitly enabled feedback can reach the OBS display.
 mod greeting;
 pub mod obs;
@@ -86,6 +86,8 @@ pub(super) struct Feed {
     sequence: u64,
     displayed: Option<Instant>,
     queued: usize,
+    // Local row keys only, never serialized into the model request.
+    turn_visitors: Vec<i64>,
     movement: Views<Movement>,
 }
 struct Active {
@@ -302,6 +304,7 @@ impl Feed {
         self.active = None;
         self.displayed = None;
         self.queued = 0;
+        self.turn_visitors.clear();
         self.notice = notice;
     }
     // Manual speech shares the public log only. Never schedule a model turn,
@@ -408,6 +411,22 @@ impl Feed {
 }
 
 impl Models {
+    pub(crate) fn visitor_changed(&self, run_id: &str, visitor: i64) {
+        let Ok(mut s) = self.inner.lock() else { return };
+        let feed = &mut s.assistant;
+        let Some(active) = feed.active.as_mut().filter(|a| a.run_id == run_id) else {
+            return;
+        };
+        feed.welcome.visitor_changed(visitor);
+        if feed.turn_visitors.contains(&visitor) && (active.pending || feed.queued > 0) {
+            // A reply to a mixed batch may refer to any of its visitors.
+            // Retire the whole unpublished batch without interrupting live audio.
+            active.feedback_version += 1;
+            feed.queued = 0;
+            feed.turn_visitors.clear();
+        }
+    }
+
     pub(crate) fn collection_ended(&self, run_id: &str) {
         if let Ok(mut s) = self.inner.lock() {
             if s.assistant
@@ -430,6 +449,40 @@ impl Models {
             };
         }
     }
+    pub(super) fn assistant_hint(&self, s: &Runtime) -> &'static str {
+        let provider = s
+            .saved
+            .selected
+            .as_ref()
+            .and_then(|name| self.provider(name).ok());
+        let profile = provider.and_then(|p| s.saved.connections.get(p.id));
+        let checked = profile.is_some_and(|p| {
+            p.sessions
+                .get(&p.model)
+                .is_some_and(|session| session.turns > 0)
+        });
+        let enabled = provider.is_some_and(|p| {
+            if p.base.is_some() {
+                profile.is_some_and(|saved| saved.key.is_some())
+            } else {
+                super::agent::Client::installed(p.id, &self.data).is_some()
+            }
+        });
+        if s.saved.blocked {
+            "模型配置暂不可用"
+        } else if s.current.is_some() {
+            "请等待模型操作结束"
+        } else if provider.is_none() {
+            "请先在「模型接入」中保存并选用模型"
+        } else if !enabled {
+            "请先检查所选模型的接入配置"
+        } else if !checked {
+            "请先在「模型接入」中测试当前模型"
+        } else {
+            ""
+        }
+    }
+
     fn assistant_view(&self, s: &Runtime) -> Value {
         let provider = s
             .saved
@@ -456,32 +509,8 @@ impl Models {
             })
         });
         let model = profile.map(|p| p.model.as_str());
-        let checked = profile.is_some_and(|p| {
-            p.sessions
-                .get(&p.model)
-                .is_some_and(|session| session.turns > 0)
-        });
-        let enabled = provider.is_some_and(|p| {
-            if p.base.is_some() {
-                profile.is_some_and(|saved| saved.key.is_some())
-            } else {
-                super::agent::Client::installed(p.id, &self.data).is_some()
-            }
-        });
-        let ready = checked && enabled && !s.saved.blocked && s.current.is_none();
-        let hint = if s.saved.blocked {
-            "模型配置暂不可用"
-        } else if s.current.is_some() {
-            "请等待模型操作结束"
-        } else if provider.is_none() {
-            "请先在「模型接入」中保存并选用模型"
-        } else if !enabled {
-            "请先检查所选模型的接入配置"
-        } else if !checked {
-            "请先在「模型接入」中测试当前模型"
-        } else {
-            ""
-        };
+        let hint = self.assistant_hint(s);
+        let ready = hint.is_empty();
         json!({"revision":s.revision,"provider":provider.map(|p|p.id),"name":provider.map(|p|p.name),
             "model":model,"ready":ready,"hint":hint,"active":active,"notice":feed.notice,"obs":obs::stream_status(s),
             "canvas":s.pets.canvas().unwrap_or_default(),"portrait_canvas":s.pets.canvas_for(View::Portrait),"has_gestures":s.pets.has_gestures(),
@@ -626,6 +655,48 @@ pub async fn voice(State(app): State<App>, Json(cmd): Json<ChangeVoice>) -> R<Js
 }
 
 pub async fn start(State(app): State<App>, Json(cmd): Json<Start>) -> R<Json<Value>> {
+    activate(app, cmd)
+}
+
+// Called once when a source becomes active or the operator explicitly
+// enables the rule on an active capture. No polling loop can revive a stop.
+pub(crate) fn start_if_enabled(app: &App, run_id: &str) {
+    let draft = app.collector.with_active(run_id, |run| {
+        let s = app.models.inner.lock().map_err(|_| internal())?;
+        let prefs = &s.preferences;
+        let Some(target) = prefs.auto_target(run).filter(|_| !s.assistant.running()) else {
+            return Ok(None);
+        };
+        let obs = prefs.output_enabled();
+        let voice_id = (obs && !prefs.voice_id().is_empty()).then(|| prefs.voice_id().to_owned());
+        let mut feedback = prefs.feedback();
+        feedback.speak &= voice_id.is_some();
+        Ok(Some(Start {
+            run_id: run_id.to_owned(),
+            revision: s.revision.clone(),
+            provider: target.provider.clone(),
+            model: target.model.clone(),
+            role: prefs.startup_role(),
+            preferences_revision: Some(prefs.revision().to_owned()),
+            obs,
+            voice_id,
+            feedback: Some(feedback),
+            consent: true,
+        }))
+    });
+    let Ok(Some(cmd)) = draft else { return };
+    if let Err(error) = activate(app.clone(), cmd) {
+        let _ = app.collector.with_active(run_id, |run| {
+            let mut s = app.models.inner.lock().map_err(|_| internal())?;
+            if !s.assistant.running() && s.preferences.auto_target(run).is_some() {
+                s.assistant.notice = Some(format!("自动启动助理失败，{}", error.1));
+            }
+            Ok(())
+        });
+    }
+}
+
+fn activate(app: App, cmd: Start) -> R<Json<Value>> {
     if !cmd.consent {
         return Err(bad("请确认发送范围"));
     }
@@ -706,13 +777,26 @@ pub async fn start(State(app): State<App>, Json(cmd): Json<Start>) -> R<Json<Val
     Ok(Json(response))
 }
 pub async fn stop(State(app): State<App>, Json(cmd): Json<Stop>) -> R<Json<Value>> {
-    let mut s = app.models.inner.lock().map_err(|_| internal())?;
-    if !s.assistant.owns(&cmd.id) {
-        return Err(conflict());
-    }
-    s.assistant.end(None);
-    s.revision = id();
-    Ok(Json(app.models.assistant_view(&s)))
+    let run_id = {
+        let s = app.models.inner.lock().map_err(|_| internal())?;
+        s.assistant
+            .active
+            .as_ref()
+            .filter(|a| a.id == cmd.id)
+            .ok_or_else(conflict)?
+            .run_id
+            .clone()
+    };
+    app.collector.with_active(&run_id, |run| {
+        let mut s = app.models.inner.lock().map_err(|_| internal())?;
+        if !s.assistant.owns(&cmd.id) {
+            return Err(conflict());
+        }
+        s.assistant.end(None);
+        s.revision = id();
+        s.preferences.hold(run, true);
+        Ok(Json(app.models.assistant_view(&s)))
+    })
 }
 
 async fn infer(req: &Request, batch: &Batch) -> super::Result<Outcome> {
@@ -762,7 +846,7 @@ async fn listen(
                 clock.advance(now, false);
                 return Ok(None);
             }
-            let has_new = run.position() > cursor;
+            let has_new = run.has_interactions(cursor);
             if !has_new && !run.permits_timer() {
                 // Disconnection is not a quiet room. Wait for fresh contact.
                 clock.advance(now, false);
@@ -773,7 +857,8 @@ async fn listen(
                 pause = pause.min(delay);
                 return Ok(None);
             }
-            let events = run.interactions(cursor);
+            let after = cursor;
+            let events = run.interactions(after);
             // Consume the opportunity even if a walk-only roll misses. Do
             // not repeat a failed roll on every preferences check.
             clock.advance(now, events.is_empty());
@@ -793,7 +878,8 @@ async fn listen(
             let (obs, version) = (a.obs, a.feedback_version);
             let mut stage = s.assistant.stage(view, canvas, s.pets.selected());
             feedback.walk = draw.walk;
-            stage.join_gesture = s.assistant.greeted_in(cursor - events.len(), cursor);
+            s.assistant.turn_visitors = events.iter().map(|e| e.visitor_id).collect();
+            stage.join_gesture = s.assistant.greeted_in(after, cursor);
             stage.primary = Some(
                 if stage.join_gesture.is_some() && !events.iter().any(|e| e.welcome_queued) {
                     weights.welcome_primary(feedback).unwrap_or(draw.primary)
@@ -828,7 +914,7 @@ async fn listen(
         // New viewers supersede any unpresented idle choices. Already
         // visible gestures and playing audio always get to finish.
         let stale = |run: &crate::collection::Run| {
-            batch.is_timer() && (run.position() > cursor || !run.permits_timer())
+            batch.is_timer() && (run.has_interactions(cursor) || !run.permits_timer())
         };
         let result = timeout(TURN_TIMEOUT, decide(&req, &batch))
             .await
@@ -893,10 +979,7 @@ async fn listen(
                 if !s.assistant.owns(token) {
                     return Err(conflict());
                 }
-                if !s.assistant.accepts(token, version, &action) {
-                    return Ok(None);
-                }
-                if stale(run) {
+                if !s.assistant.accepts(token, version, &action) || stale(run) {
                     s.assistant.queued = 0;
                     if prepared.is_some() {
                         s.assistant.output.discard_prepared();
@@ -1227,6 +1310,100 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(matches!(&rows[0].action, Action::Bubble {text} if text == "模拟互动"));
         assert!(matches!(&rows[1].action, Action::Bubble {text} if text == "模拟定时"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn visitor_edit_retires_a_pending_reply_and_suppresses_only_that_visitor(
+    ) -> anyhow::Result<()> {
+        use crate::collection::visitors;
+        let (app, _dir) = obs::tests::fixture()?;
+        let room = "private-run";
+        app.collector.fixture_room(room, true);
+        let load = async || {
+            visitors::list(State(app.clone()), Json(Default::default()))
+                .await
+                .unwrap()
+                .0
+        };
+        let data = load().await;
+        let person = &data["rows"][0];
+        let mut rule = json!({"room_id":data["room_id"],"id":person["id"],"alias":"青竹",
+            "is_host":true,"ignored":false,"shared":false,"revision":person["revision"]});
+        let _ = visitors::edit(
+            State(app.clone()),
+            Json(serde_json::from_value(rule.clone())?),
+        )
+        .await
+        .unwrap();
+        rule["revision"] = load().await["rows"][0]["revision"].clone();
+        {
+            let mut s = app.models.inner.lock().unwrap();
+            s.assistant.active.as_mut().unwrap().feedback = Feedback {
+                speak: false,
+                bubble: true,
+                animate: false,
+                walk: false,
+            };
+        }
+        let request = Request {
+            provider: "codex",
+            model: "default",
+            params: Default::default(),
+            key: None,
+            session: Default::default(),
+            operation: Operation::Test,
+            client: None,
+        };
+        let mut calls = 0;
+        let decide = async |req: &Request, batch: &Batch| {
+            calls += 1;
+            let input: Value = serde_json::from_str(&batch.input).unwrap();
+            if calls == 2 {
+                assert_eq!(input["trigger"], "timer");
+                assert_eq!(input["events"], json!([]));
+                return Err(Failure::InvalidOutput);
+            }
+            assert_eq!(
+                input["events"],
+                json!([{"id":"event-2","type":"chat","viewer":"青竹","text":"模拟聊天","is_host":true}])
+            );
+            rule["ignored"] = json!(true);
+            let _ = visitors::edit(
+                State(app.clone()),
+                Json(serde_json::from_value(rule.clone()).unwrap()),
+            )
+            .await
+            .unwrap();
+            app.collector.fixture_room(room, true);
+            app.models.inner.lock().unwrap().assistant.clock.anchor -= Duration::from_secs(600);
+            let value = json!({"batch_id":input["batch_id"],"event_ids":["event-2"],"cancel_pending":[],
+                "actions":[{"kind":"bubble","text":"这条过期反馈不能发布"}]});
+            req.checked(
+                batch,
+                super::super::Reply {
+                    text: value.to_string(),
+                    actual: None,
+                    handle: None,
+                },
+            )
+        };
+        timeout(
+            Duration::from_secs(4),
+            listen(
+                &app,
+                request,
+                room,
+                "private-subscription",
+                "测试角色",
+                0,
+                decide,
+            ),
+        )
+        .await?;
+        assert_eq!(calls, 2);
+        assert!(app.models.inner.lock().unwrap().assistant.rows.is_empty());
         Ok(())
     }
 

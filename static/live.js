@@ -49,7 +49,18 @@ h2 svg,#roomForm label svg{color:var(--purple);width:19px;height:19px}
 #live{font-size:14px;font-weight:600}
 #audience{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#53566d;font-variant-numeric:tabular-nums;white-space:nowrap}
 #audience svg{width:17px;height:17px;color:var(--muted)}
-#roomDialog{width:min(412px,94vw)}
+#roomDialog{width:min(428px,94vw)}
+#roomOptions{margin-top:15px;border-block:1px solid var(--line);padding:4px 0}
+#roomOptions .row{min-height:44px;gap:10px}
+#roomOptions .row+.row{border-top:1px solid #f1f1f6}
+#roomOptions .row label{margin:0;cursor:pointer;flex:1}
+#roomOptions small{font-size:12px;max-width:52%;text-align:right;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#roomOptions .row .seconds{display:flex;align-items:center;gap:6px;color:var(--muted);font-weight:400;flex:none}
+#roomOptions #roomCheckSeconds{height:29px;width:78px;padding:3px 5px 3px 8px;margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#roomOptions .room-switch{height:22px}
+#roomOptions .room-switch:disabled{cursor:not-allowed}
+#roomSaveError{margin-top:8px;color:#a33542;font-size:13px}
+#roomSaveError:empty{display:none}
 #roomDialog header,#roomDialog footer{display:flex;gap:10px;align-items:center;justify-content:space-between}
 #roomDialog header{margin-bottom:16px}
 #roomDialog label{margin:0 0 7px;font-size:13px}
@@ -115,7 +126,14 @@ time{font-variant-numeric:tabular-nums}
 .event .tag{display:inline-block;text-align:center;padding:1px 6px}
 .chat{background:#edf4ff;color:#3166bb}
 .join{background:#e7faf4;color:#14795f}
+.gift{background:#fff0e5;color:#aa4618}
+.message .inline-icon{display:inline-block;width:1.5em;height:1.5em;vertical-align:middle;object-fit:contain;margin-inline:1px}
+.message .inline-icon:only-child{width:1.85em;height:1.85em}
 .event b{font-weight:550}
+.event .visitor-link{display:inline;padding:0;color:inherit;background:none;border:0;white-space:normal;text-align:start;overflow-wrap:anywhere;line-height:inherit;min-height:0}
+.event .visitor-link:hover,.event .visitor-link:focus-visible{color:var(--purple);text-decoration:underline;text-underline-offset:3px}
+.event .visitor-link small{font-size:12px;margin-left:5px;font-weight:500;color:var(--purple)}
+.event .visitor-link small.ignored{color:#946232}
 .event .message{white-space:pre-wrap;unicode-bidi:plaintext}
 .event .missing{color:var(--muted)}
 .empty button{display:block;margin:10px auto 0;color:var(--purple);padding:5px 12px}
@@ -297,12 +315,12 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 #obsBar .obsAddress label{flex:0 0 30px;font-size:13px;font-weight:600}
 #obsBar .obsAddress button{flex:none;padding:7px 12px}
 #obsPower{display:flex;align-items:center;gap:8px;flex:none;margin:0 5px 0 0;font-weight:600;font-size:14px;cursor:pointer}
-:is(#obsEnabled,#instantJoin){appearance:none;position:relative;margin:0;padding:0;width:38px;height:22px;flex:none;background:#a6a3b1;border:0;border-radius:12px;cursor:pointer}
-:is(#obsEnabled,#instantJoin):after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:white;top:3px;left:3px;box-shadow:0 1px 2px #0002}
-:is(#obsEnabled,#instantJoin):checked{background:var(--purple)}
-:is(#obsEnabled,#instantJoin):checked:after{left:19px}
-:is(#obsEnabled,#instantJoin):focus-visible{outline:2px solid var(--purple);outline-offset:3px}
-:is(#obsEnabled,#instantJoin):disabled{cursor:wait;opacity:.6}
+:is(#obsEnabled,#instantJoin,.room-switch){appearance:none;position:relative;margin:0;padding:0;width:38px;height:22px;flex:none;background:#a6a3b1;border:0;border-radius:12px;cursor:pointer}
+:is(#obsEnabled,#instantJoin,.room-switch):after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:white;top:3px;left:3px;box-shadow:0 1px 2px #0002}
+:is(#obsEnabled,#instantJoin,.room-switch):checked{background:var(--purple)}
+:is(#obsEnabled,#instantJoin,.room-switch):checked:after{left:19px}
+:is(#obsEnabled,#instantJoin,.room-switch):focus-visible{outline:2px solid var(--purple);outline-offset:3px}
+:is(#obsEnabled,#instantJoin,.room-switch):disabled{cursor:wait;opacity:.6}
 .obsAddress input{margin:0;min-width:0;flex:1;font-size:13px;font-family:ui-monospace,monospace;color:#4d4865;background:#f7f8fc}
 #obsBar [role=status]{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
 #obsBar [role=status]:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#a9a3b4}
@@ -408,11 +426,11 @@ dialog input,dialog textarea,dialog select{width:100%;margin-top:6px}
 <div class="grid">
 <div class="left">
 <section class="log">
-<div class="row"><h2 id="logTitle"><i data-i="chat"></i>互动记录</h2><div class="filters end" aria-label="筛选互动记录"><button aria-pressed="true">全部</button><button>进场</button><button>聊天</button><button id="assistantTab" aria-pressed="false" aria-controls="feedbackTable">助理</button></div>
+<div class="row"><h2 id="logTitle"><i data-i="chat"></i>互动记录</h2><div class="filters end" aria-label="筛选互动记录"><button aria-pressed="true">全部</button><button>进场</button><button>聊天</button><button id="giftTab">礼物</button><button id="assistantTab" aria-pressed="false" aria-controls="feedbackTable">助理</button></div>
 <button type="button" class="bare" id="expandEvents" aria-haspopup="dialog" aria-expanded="false" aria-controls="eventDialog"><i data-i="expand"></i>展开明细</button></div>
 <div id="events" tabindex="0" role="region" aria-label="互动明细">
 <table id="interactionTable" aria-labelledby="logTitle">
-<thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">昵称</th><th scope="col">发言内容</th></tr></thead>
+<thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">昵称</th><th scope="col">互动内容</th></tr></thead>
 <tbody id="eventRows" aria-live="polite"></tbody>
 </table>
 <table id="feedbackTable" aria-label="助理反馈" hidden>
@@ -457,6 +475,22 @@ ${previewMarkup('portrait','竖屏')}
 <div class="row"><input id="room" pattern="[0-9]{1,24}" inputmode="numeric" maxlength="24" autocomplete="off" title="1 至 24 位数字">
 <button id="check" type="button"><i data-i="refresh"></i>检测状态</button></div>
 <div id="roomDetail" role="status"></div>
+<div id="roomOptions">
+ <div class="row">
+  <label for="roomCheckEnabled">定时检查</label>
+  <label class="seconds">每 <input id="roomCheckSeconds" type="number" required min="15" max="3600" step="1" value="60" aria-label="检测间隔（秒）" title="15 至 3600 秒"> 秒</label>
+  <input type="checkbox" class="room-switch" role="switch" id="roomCheckEnabled">
+ </div>
+ <div class="row">
+  <label for="autoCollect">自动采集</label><small id="autoCollectState"></small>
+  <input type="checkbox" class="room-switch" role="switch" id="autoCollect" aria-describedby="autoCollectState">
+ </div>
+ <div class="row">
+  <label for="autoAssistant">自动开启助理</label><small id="autoAssistantState"></small>
+  <input type="checkbox" class="room-switch" role="switch" id="autoAssistant" aria-describedby="autoAssistantState">
+ </div>
+</div>
+<div id="roomSaveError" role="alert"></div>
 <footer><span class="state" id="liveStatus" role="status">正在同步</span>
 <button id="roomDone" class="primary" type="submit">完成</button></footer>
 </form>
@@ -464,6 +498,7 @@ ${previewMarkup('portrait','竖屏')}
 <dialog id="assistantConfirm" aria-labelledby="assistantConfirmTitle">
 <form id="assistantConsent">
 <h2 id="assistantConfirmTitle">启动助理</h2>
+<p id="autoAssistantScope" hidden></p>
 <p>允许将新增进场、聊天、角色设定及动作信息发送至 <strong id="assistantTarget"></strong>。新互动会提前触发思考，无新消息时也会按间隔调用模型并消耗额度。</p>
 <label class="obs-choice"><input type="checkbox" id="assistantObs">输出助理反馈到 OBS</label>
 <div class="feedback-choices" id="startChoices" role="group" aria-label="允许的反馈类型"></div>
@@ -504,6 +539,7 @@ root.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i))
 const assistantVoice = $('#assistantVoice')
 let preferences=null, preferencesVersion='', preferenceTask=null, preferenceRead=null
 let pendingChanges={}, preferenceTimer
+let monitorAvailable=true,roomStarting=false,roomHeld=false,newRoom=null
 const preferenceError=$('#settingsError')
 async function preferenceRequest(body){
  const response=await fetch('/api/models/preferences',{
@@ -525,12 +561,15 @@ function preferenceFailure(error){
  preferenceError.textContent=message
  const visible=root.querySelector('dialog[open] :is(#roleError,#obsError,#petPromptNote,#petTimingError)')
  if(visible)visible.textContent=message
+ if($('#roomDialog').open)$('#roomSaveError').textContent=message
 }
 function restorePreferences(data){
  const first=!preferencesVersion
  preferencesVersion=data.revision
  preferences={...data.settings,...pendingChanges}
  const cfg=preferences
+ monitorAvailable=data.room_monitor_available!==false
+ if(data.default_role)defaultRole=[data.default_role.name,data.default_role.prompt]
  streamPreview?.audio(cfg)
  if(!activeRun&&!Object.hasOwn(pendingChanges,'room_id')&&
     (first&&!$('#room').value||!first&&!$('#roomDialog').open&&!pending)&&$('#room').value!==cfg.room_id){
@@ -545,7 +584,7 @@ function restorePreferences(data){
  if($('#petPrompt')&&cfg.pet_prompt!=null&&!$('#petMaker').open)$('#petPrompt').value=cfg.pet_prompt
  if(first&&cfg.tab&&tabKeys.includes(cfg.tab))switchRecords(filters[tabKeys.indexOf(cfg.tab)],false)
  if(first){
-    host.initialStudio={voice:cfg.audition_voice_id,emotion:cfg.audition_emotion,show:cfg.voice_studio}
+    host.initialStudio={voice:cfg.audition_voice_id,emotion:cfg.audition_emotion,show:cfg.voice_studio,visitors:cfg.visitor_page}
     host.restoreAudition?.(host.initialStudio)
  }
  assistantControls()
@@ -581,8 +620,11 @@ function flushPreferences(){
       preferencesVersion=saved.revision
       preferences={...saved.settings,...pendingChanges}
       preferenceError.textContent=''
+       $('#roomSaveError').textContent=''
+       roomOptions()
     }catch(error){
-      if(error.stale){
+       // Never retry an unsuccessful grant on an unrelated edit.
+       if(error.stale||delta.auto_assistant||delta.auto_collect){
         try{restorePreferences(await preferenceRequest())}catch{}
       }else pendingChanges={...delta,...pendingChanges}
       preferenceFailure(error)
@@ -863,6 +905,7 @@ lineStop.onclick=async()=>{
  finally{lineBusy=false;speechControls();syncAssistant()}
 }
 function assistantControls(){
+ roomOptions()
  const v=assistant, task=v?.active, label=$('#assistantLabel')
  assistantVoice.disabled=assistantBusy||assistantVoice.options.length<2
  assistantVoice.title=task&&!task.obs?'仅用于手动发言，助理仍只记录反馈':task?'切换后下一次合成使用新音色，语音开关保持不变':'选择助理音色'
@@ -986,14 +1029,24 @@ function switchRecords(button,persist=true){
 assistantToggle.onclick=()=>{
  if(assistantToggle.disabled)return
  if(assistant?.active)return syncAssistant('/stop',{id:assistant.active.id})
+ confirmAssistant(false)
+}
+function confirmAssistant(automatic,finishRoom=false){
  const [name,instructions]=config.role[3]
  const role='你叫'+name+'。\n'+instructions
- assistantDraft={revision:assistant.revision,provider:assistant.provider,model:assistant.model,run_id:activeRun,role}
+ const room=$('#room').value
+ const active=automatic&&assistant.active
+ assistantDraft={revision:assistant.revision,provider:assistant.provider,model:assistant.model,run_id:activeRun,role,
+   ...(automatic?{automatic:true,room,finishRoom,locked:!!active}:{})}
+ $('#assistantConfirmTitle').textContent=automatic?'自动开启助理':'启动助理'
+ $('#assistantConsent button[type=submit]').textContent=automatic?'确认开启':'确认启动'
+ $('#autoAssistantScope').hidden=!automatic
+ $('#autoAssistantScope').textContent=automatic?'房间 '+room+' 每次开始采集时自动开启助理，服务重启后仍生效。'+(active?'本次助理继续运行。':activeRun?'确认后立即开启。':''):''
  $('#assistantTarget').textContent=modelTitle(assistant)
  $('#assistantObs').checked=!!preferences.obs&&assistant.obs?.supported!==false
- $('#assistantObs').disabled=assistant.obs?.supported===false
+ $('#assistantObs').disabled=!!active||assistant.obs?.supported===false
  preferVoice=preferences.feedback.speak
- showChoices(startChoices,preferences.feedback,$('#assistantObs').checked&&assistantVoice.value)
+ showChoices(startChoices,preferences.feedback,$('#assistantObs').checked&&assistantVoice.value,!!active)
  assistantConfirm.showModal()
  $('#assistantDismiss').focus()
 }
@@ -1002,17 +1055,41 @@ function updateStartOptions(){
  showChoices(startChoices,{...choices(startChoices),speak:preferVoice},output&&assistantVoice.value)
 }
 function saveStartOptions(){
+ if(assistantDraft?.automatic)return
  remember({obs:$('#assistantObs').checked,feedback:{...choices(startChoices),speak:preferVoice}})
 }
 $('#assistantObs').onchange=()=>{updateStartOptions();saveStartOptions()}
 $('#assistantDismiss').onclick=()=>assistantConfirm.close()
-assistantConfirm.onclose=()=>{assistantDraft=null}
+assistantConfirm.onclose=()=>{
+ if(assistantConfirm.open)return
+ if(assistantDraft?.automatic&&newRoom)newRoom.assistant=false
+ assistantDraft=null
+ roomOptions()
+}
 $('#assistantConsent').onsubmit=async e=>{
  e.preventDefault()
  const draft=assistantDraft
  const output=$('#assistantObs').checked?{obs:true,voice_id:assistantVoice.value||null}:{}
  const feedback=choices(startChoices)
+ assistantDraft=null
  assistantConfirm.close()
+ if(draft?.automatic){
+   if(!await flushPreferences()||draft.room!==$('#room').value||draft.revision!==assistant?.revision){
+     $('#roomSaveError').textContent='房间或模型状态已变化，请重新确认。'
+     roomOptions()
+     return
+   }
+   const settings={room_id:draft.room,auto_assistant:true,model_revision:draft.revision}
+   if(!draft.locked)Object.assign(settings,{obs:!!output.obs,feedback:{...feedback,speak:preferVoice}})
+   if(draft.finishRoom&&newRoom)settings.auto_collect=newRoom.collect
+   if(await saveRoomOption(settings)){
+     newRoom=null
+     roomOptions()
+     if(draft.finishRoom)roomDialog.close()
+     syncAssistant()
+   }
+   return
+ }
  if(!draft||assistantBusy||!await flushPreferences()||draft.run_id!==activeRun||draft.revision!==assistant?.revision){
   assistantError='设置或采集状态已变化，请重新确认。'
   assistantControls()
@@ -1060,10 +1137,30 @@ eventDialog.onclose=()=>{
 // Actor-generated feedback never enters the collector or the model window.
 const maxVisible = 50
 let records=[]
-const tabKeys=['all','join','chat','assistant']
+const audienceKinds={join:'进场',chat:'聊天',gift:'礼物'}
+const tabKeys=['all',...Object.keys(audienceKinds),'assistant']
 const filters=[...root.querySelectorAll('.filters button')]
 const stamp = ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false})
 let emptyReason='暂无互动记录'
+function renderMessage(cell,{text,icons}){
+ // Untrusted text always stays text. Only the observer's bounded, local
+ // WebP previews replace the corresponding label. Never load a remote URL.
+ let offset=0
+ for(const {start,length,webp} of icons||[]){
+   if(!Number.isInteger(start)||!Number.isInteger(length)||start<offset||length<1||start+length>text.length||
+      typeof webp!=='string'||webp.length>2304||!/^UklGR[A-Za-z0-9+/]+=*$/u.test(webp))continue
+   if(start>offset)cell.append(text.slice(offset,start))
+   const img=document.createElement('img')
+   const label=text.slice(start,start+length)
+   img.className='inline-icon'
+   img.title=img.alt=label
+   img.onerror=()=>img.replaceWith(label)
+   img.src='data:image/webp;base64,'+webp
+   cell.append(img)
+   offset=start+length
+ }
+ if(offset<text.length)cell.append(text.slice(offset))
+}
 function recordRow(event){
  const row=document.createElement('tr')
  row.className=event.tag?'event feedback':'event'
@@ -1071,12 +1168,34 @@ function recordRow(event){
  row.innerHTML='<td><time></time></td><td><span class="tag"></span></td><td><b dir="auto"></b></td><td class="message" dir="auto"></td>'
  row.querySelector('time').textContent=stamp(event.received_at)
  const tag=row.querySelector('.tag')
- tag.textContent=event.tag||(event.kind==='chat'?'聊天':'进场')
+ tag.textContent=event.tag||audienceKinds[event.kind]
  tag.classList.add(event.kind)
- row.querySelector('b').textContent=event.nickname || '—'
+ const author=row.querySelector('b')
+ const visitor=event.visitor
+ author.textContent=visitor?.alias||event.nickname||'—'
+ if(visitor?.id){
+   const link=document.createElement('button')
+   link.type='button'
+   link.className='visitor-link'
+   link.title=(visitor.alias?event.nickname+' · ':'')+'编辑访客'
+   author.replaceWith(link)
+   link.append(author)
+   for(const [key,label] of [['is_host','主播'],['ignored','已忽略']]){
+     if(!visitor[key])continue
+     const mark=document.createElement('small')
+     mark.textContent=label
+     mark.className=key
+     link.append(mark)
+   }
+   link.onclick=()=>{
+     if(eventDialog.open)sizeEventList(false)
+     document.getElementById('visitorsTab')?.click()
+     document.getElementById('visitors')?.openVisitor?.(visitor.id)
+   }
+ }
  const message=row.querySelector('.message')
  if(event.kind==='join')message.textContent='进入了直播间'
- else if(event.text?.trim())message.textContent=event.text
+ else if(event.text?.trim())renderMessage(message,event)
  else{
   message.classList.add('missing')
   message.textContent='未收到发言正文'
@@ -1086,7 +1205,7 @@ function recordRow(event){
 function render(filter='全部',position=null){
  filters.forEach(b=>b.setAttribute('aria-pressed',b.textContent===filter))
  const rows=document.createDocumentFragment()
- const kind=filter==='进场'?'join':filter==='聊天'?'chat':null
+ const kind=Object.keys(audienceKinds).find(key=>audienceKinds[key]===filter)
  const visible=records.filter(event=>!kind||event.kind===kind).slice(-maxVisible).reverse()
  if(!kind&&assistant?.rows?.length){
   visible.push(...feedbackEvents())
@@ -1149,15 +1268,17 @@ function showViewers(n){
 }
 function clearRoom(){
  checkedRoom=checkedSession=''
- roomChecking=false
+  roomChecking=roomHeld=roomStarting=false
  state('#live',$('#room').value?'待检测':'未配置房间',false)
 }
 function roomStatus(result){
  if(!result||activeRun||result.room_id!==$('#room').value)return
- roomChecking=!!result.checking
+  roomStarting=!!result.starting
+  roomHeld=!!result.auto_collect_held
+  roomChecking=!!result.checking||roomStarting
  const live=result.status==='live'
  checkedSession=result.session_id||''
- checkedRoom=!result.paused&&result.source&&live&&checkedSession&&result.capabilities?.length?result.room_id:''
+ checkedRoom=!roomStarting&&!result.paused&&result.source&&live&&checkedSession&&result.capabilities?.length?result.room_id:''
  const detail=result.detail||''
  if(result.paused&&['需要登录','需要验证'].includes($('#live').textContent))return
  const label={live:'直播中',offline:'未开播',ended:'已下播',unknown:'状态未知'}[result.status]||'状态未知'
@@ -1168,13 +1289,14 @@ function roomStatus(result){
  if(live)showViewers(result.viewer_count)
 }
 function controls(){
+  roomOptions()
  const running = !!activeRun
  const phaseLabel = activePhase==='receiving' ? '采集中' : '等待新互动'
  $('#room').disabled = pending || running
  $('#check').disabled = pending || running || roomChecking || !$('#room').value || !$('#room').validity.valid
  $('#toggle').disabled = pending || (!running && (!online || checkedRoom !== $('#room').value || !checkedRoom))
  $('#toggle').classList.toggle('stop',running)
- $('#toggle').innerHTML = running ? icon('stop')+'停止采集' : icon('play')+'启动采集'
+ $('#toggle').innerHTML = running ? icon('stop')+'停止采集' : icon('play')+(roomStarting?'连接中…':'启动采集')
  state('#liveStatus',online ? (running ? phaseLabel : '采集已停止') : '采集状态未知',online && running && activePhase==='receiving')
 }
 async function request(action,body){
@@ -1191,13 +1313,13 @@ async function request(action,body){
 function syncRun(run){
  const previous = activeRun
  const loginRequired = run?.browser && run.stopped_at != null && run.stop_reason === 'login_required'
- // On return to the console, keep the server's reason visible. Never replace
- // an edited room or turn this into an automatic check or restart.
+  // Display the server's stop reason without initiating another lookup.
  if(firstSync && loginRequired && !$('#room').value)$('#room').value=run.room_id
  firstSync=false
  activeRun = run && run.stopped_at === null ? run.run_id : null
  activePhase = activeRun ? run.phase || (run.event_count ? 'receiving' : 'waiting') : ''
- if(activeRun){
+  if(activeRun){
+   roomStarting=roomHeld=false
   $('#room').value = run.room_id
   state('#live','直播中',true)
   showViewers(run.viewer_count??run.page?.viewer_count)
@@ -1206,16 +1328,17 @@ function syncRun(run){
   checkedRoom=checkedSession=''
   const reason = run?.stop_reason
   const status={ended:'已下播',changed:'场次已变更',blocked:'需要验证',login_required:'需要登录',
-    disconnected:'已断开',invalid:'数据异常',limit:'已达上限',manual:'待检测'}[reason]||'待检测'
+    disconnected:'已断开',invalid:'数据异常',visitors:'访客记录异常',limit:'已达上限',manual:'待检测'}[reason]||'待检测'
   let detail = {
    ended:'直播已结束，采集已停止。',
    changed:'页面房间或场次已变更，采集已停止。请重新检测。',
    blocked:'后台直播页要求验证，采集已停止。',
-   login_required:'后台直播页要求登录，访客采集已停止。恢复访问后请重新检测并手动启动。',
+   login_required:'后台直播页要求登录，访客采集已停止。恢复访问后请重新检测。',
    disconnected:'数据源已断开，采集已停止。请检查连接并重新检测。',
    invalid:'收到不符合授权范围或场次的事件，已停止采集。',
+    visitors:'访客记录保存失败，采集已停止。请检查数据目录和磁盘空间。',
    limit:'本轮已达到事件上限，采集已停止。',
-   manual:'采集已停止。再次启动前请重新检测房间。'
+    manual:'采集已停止。可手动重新启动。'
   }[reason] || '请重新检测房间。'
   if(loginRequired && run.last_received_at){
    detail+=' 最近收到互动 '+stamp(run.last_received_at)+'。'
@@ -1227,7 +1350,7 @@ function syncRun(run){
  }
  const visible = run?.room_id === $('#room').value ? run : null
  const incoming=activeRun && Array.isArray(visible?.events)
-  ? visible.events.filter(event=>event.kind==='chat'||event.kind==='join')
+  ? visible.events.filter(event=>Object.hasOwn(audienceKinds,event.kind))
      .map((event,i,list)=>({...event,order:event.order??(visible.event_count-list.length+i+1)}))
   : []
  const key=visible ? [visible.run_id,visible.event_count,visible.last_received_at,visible.stopped_at,activePhase].join('/') : ''
@@ -1235,7 +1358,8 @@ function syncRun(run){
  if(key===lastEventKey && incoming.length===records.length && incoming.every((item,index)=>{
   const old=records[index]
   return old.order===item.order && old.received_at===item.received_at && old.kind===item.kind &&
-         old.nickname===item.nickname && old.text===item.text
+         old.nickname===item.nickname && old.text===item.text && JSON.stringify(old.visitor)===JSON.stringify(item.visitor) &&
+         JSON.stringify(old.icons)===JSON.stringify(item.icons)
  }))return
  if(previous!==activeRun){
   for(const key of Object.keys(positions))delete positions[key]
@@ -1253,10 +1377,10 @@ function syncRun(run){
  records=incoming
  emptyReason='暂无互动记录'
  if(activeRun && visible){
-  emptyReason=visible.event_count ? '正在同步互动记录。' : '正在等待新的聊天或进场。'
+  emptyReason=visible.event_count ? '正在同步互动记录。' : '正在等待新的互动。'
  }else if(visible?.stopped_at){
   const stopped=loginRequired ? '直播页要求登录，采集已停止' : '采集已停止'
-  emptyReason=stopped+(visible.event_count ? '，本轮互动内容已清空。' : '，本轮未收到聊天或进场。')
+  emptyReason=stopped+(visible.event_count ? '，本轮互动内容已清空。' : '，本轮未收到互动。')
  }
  if(!isAssistant())render($('.filters [aria-pressed=true]').textContent,position)
  else if(!activeRun)$('#eventRows').replaceChildren()
@@ -1316,14 +1440,65 @@ async function update(action,body){
  }
 }
 const roomDialog=$('#roomDialog')
+const timed=$('#roomCheckEnabled'),seconds=$('#roomCheckSeconds')
+const autoCollect=$('#autoCollect'),autoAssistant=$('#autoAssistant')
+function roomOptions(){
+ if(!$('#roomDialog').open)return
+ const id=$('#room').value
+ const valid=!!preferences&&!!id&&$('#room').validity.valid
+ const cfg=preferences||{}
+ timed.checked=monitorAvailable && cfg.room_check_enabled!==false
+ timed.disabled=!preferences||!monitorAvailable
+ seconds.disabled=!timed.checked||timed.disabled
+ if(root.activeElement!==seconds)seconds.value=String(cfg.room_check_seconds??60)
+ autoCollect.checked=!!(valid&&(newRoom?.collect??cfg.auto_collect))
+ autoCollect.disabled=!valid
+ autoAssistant.checked=!!(valid&&(newRoom?.assistant??cfg.auto_assistant))
+ autoAssistant.disabled=!valid||(!autoAssistant.checked&&!assistant?.ready)
+ const collectState=roomStarting?'正在连接':activeRun?'采集中':newRoom?.collect?'待保存':
+   autoCollect.checked?(roomHeld?'本场已停止':timed.checked?'开播后启动':'手动检测后启动'):''
+ const helperState=!valid?'':newRoom?.assistant?'待确认':!assistant?.ready?'模型未就绪':
+   assistant.active?'运行中':autoAssistant.checked?(activeRun?'本场未启动':'采集后启动'):''
+ $('#autoCollectState').textContent=collectState
+ $('#autoAssistantState').textContent=helperState
+ $('#autoAssistantState').title=assistant?.ready?modelTitle(assistant):assistant?.hint||''
+ timed.title=monitorAvailable?'':'服务器已停用定时检查'
+}
+async function saveRoomOption(change){
+ const saved=await remember(change)
+ roomOptions()
+ if(saved&&!pending)update('status')
+ return saved
+}
+timed.onchange=()=>saveRoomOption({room_check_enabled:timed.checked})
+seconds.onchange=()=>{
+ if(seconds.reportValidity())saveRoomOption({room_check_seconds:seconds.valueAsNumber})
+}
+autoCollect.onchange=()=>{
+ if(newRoom){newRoom.collect=autoCollect.checked;roomOptions();return}
+ saveRoomOption({room_id:$('#room').value,auto_collect:autoCollect.checked})
+}
+autoAssistant.onchange=()=>{
+ if(newRoom){newRoom.assistant=autoAssistant.checked;roomOptions();return}
+ if(!autoAssistant.checked)return saveRoomOption({auto_assistant:false})
+ if(assistant?.ready)confirmAssistant(true)
+ roomOptions()
+}
 $('#roomSettings').onclick=()=>{
  roomDialog.showModal()
+ roomOptions()
  if(!$('#room').disabled)$('#room').focus()
 }
 $('#room').oninput=()=>{
  const room=$('#room').value
  clearRoom()
- if(/^[0-9]{0,24}$/.test(room))remember({room_id:room},550)
+ // Never arm a partial room number. Only the completed form may grant a
+ // different room permission to subscribe or send interactions to a model.
+ if(/^[0-9]{0,24}$/.test(room)){
+    if(room&&room!==preferences?.room_id)newRoom??={collect:true,assistant:!!assistant?.ready}
+    if(!room)newRoom=null
+    remember({room_id:room},550)
+ }
  syncRun(null)
  controls()
 }
@@ -1331,14 +1506,19 @@ $('#room').onchange=()=>flushPreferences()
 async function closeRoom(){
  if(!$('#roomForm').reportValidity())return
  if(!await flushPreferences()){
-   $('#roomDetail').textContent=preferenceError.textContent||'房间保存失败'
+   $('#roomSaveError').textContent=preferenceError.textContent||'房间保存失败'
    return
+ }
+ if(newRoom&&$('#room').value){
+   if(newRoom.assistant&&assistant?.ready)return confirmAssistant(true,true)
+   if(!await saveRoomOption({room_id:$('#room').value,auto_collect:newRoom.collect}))return
  }
  roomDialog.close()
 }
 $('#roomForm').onsubmit=e=>{e.preventDefault();closeRoom()}
-$('#roomClose').onclick=closeRoom
+$('#roomClose').onclick=()=>roomDialog.close()
 roomDialog.onclose=()=>{
+ newRoom=null
  if(!$('#room').validity.valid)$('#room').value=preferences?.room_id||''
  flushPreferences().then(()=>{if(!pending)update('status')})
 }
@@ -1358,7 +1538,7 @@ document.addEventListener('visibilitychange',()=>{
 })
 root.addEventListener('model-state-changed',()=>{if(window.liveAssistantRequest)syncAssistant()})
 const panel=$('#panel')
-const defaultRole=['小满','你是主播身边的宠物搭档，温和、机灵，有点俏皮。\n说话像跟熟人聊天，爱用短句。遇到下班来放松的观众，你会轻声说“辛苦啦，先坐会儿”。']
+let defaultRole=['小满','']
 $('#nameText').textContent=defaultRole[0]
 const config={
  role:['角色设定','<label>助理名称<input required maxlength="16" placeholder="输入助理名称"></label><label>角色提示词<textarea required maxlength="1980" placeholder="输入角色设定"></textarea></label><div id="roleError" role="alert"></div>','#nameText',defaultRole],

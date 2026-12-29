@@ -107,6 +107,7 @@ pub(in crate::models) struct Welcome {
     named: Option<(String, Bytes)>,
     failed: bool,
     pending: Option<Request>,
+    visitors: Vec<i64>,
     last: Option<(usize, Instant)>,
     started_ms: Option<u64>,
     playing: Option<Instant>,
@@ -121,7 +122,13 @@ impl Welcome {
         self.cancel();
     }
 
+    pub(in crate::models) fn visitor_changed(&mut self, id: i64) {
+        if self.visitors.contains(&id) {
+            self.cancel()
+        }
+    }
     pub(in crate::models) fn cancel(&mut self) {
+        self.visitors.clear();
         self.pending = None;
         self.last = None;
         self.wake.notify_one();
@@ -166,7 +173,12 @@ pub(in crate::models) fn enabled(s: &Runtime) -> bool {
 
 // Called under the collection and model guards. Never wait on the encoder,
 // the voice database, or the inference slot while accepting an event.
-pub(in crate::models) fn reserve(s: &mut Runtime, order: usize, names: &[&str]) -> bool {
+pub(in crate::models) fn reserve(
+    s: &mut Runtime,
+    order: usize,
+    names: &[&str],
+    visitors: Vec<i64>,
+) -> bool {
     if !enabled(s) {
         return false;
     }
@@ -189,6 +201,7 @@ pub(in crate::models) fn reserve(s: &mut Runtime, order: usize, names: &[&str]) 
     };
     let at = Instant::now();
     w.last = Some((order, at));
+    w.visitors = visitors;
     w.pending = Some(Request {
         text: named_line(names),
         at,
@@ -416,6 +429,38 @@ mod tests {
         ] {
             assert_eq!(named_line(&[name]), None, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn visitor_changes_cancel_only_the_associated_pending_welcome() -> anyhow::Result<()> {
+        let (app, _dir) = fixture()?;
+        enable_stream(&app).await?;
+        {
+            let mut s = app.models.inner.lock().unwrap();
+            s.assistant.active.as_mut().unwrap().feedback.animate = false;
+            s.assistant.output.encoder_ready("stream");
+            s.assistant.welcome.audio = Some(Bytes::from_static(b"warm"));
+        }
+        let room = "private-run";
+        assert!(app.models.visitors_arrived(room, 1, &["小林"], vec![42]));
+        let request = app
+            .models
+            .inner
+            .lock()
+            .unwrap()
+            .assistant
+            .welcome
+            .pending
+            .take()
+            .unwrap();
+        assert_eq!(request.text.as_deref(), Some("欢迎小林！"));
+        app.models.visitor_changed(room, 9);
+        assert!(request.current(&app.models.inner.lock().unwrap(), "private-subscription"));
+        app.models.visitor_changed(room, 42);
+        assert!(!request.current(&app.models.inner.lock().unwrap(), "private-subscription"));
+        play(&app, "private-subscription", request).await;
+        assert!(app.models.inner.lock().unwrap().assistant.rows.is_empty());
+        Ok(())
     }
 
     #[tokio::test]

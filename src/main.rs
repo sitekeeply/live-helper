@@ -735,6 +735,7 @@ async fn serve(
     // Keep HTML and its scripts in sync even when a proxy caches JS aggressively.
     const I18N: &str = include_str!("../static/i18n.js");
     const LIVE: &str = include_str!("../static/live.js");
+    const VISITORS: &str = include_str!("../static/visitors.js");
     const CAPTIONS: &str = include_str!("../static/captions.js");
     const CAPTION_EDITOR: &str = include_str!("../static/caption-editor.js");
     const PETS: &str = include_str!("../static/pets.js");
@@ -746,6 +747,7 @@ async fn serve(
     for (name, script) in [
         ("i18n.js", I18N),
         ("live.js", LIVE),
+        ("visitors.js", VISITORS),
         ("captions.js", CAPTIONS),
         ("caption-editor.js", CAPTION_EDITOR),
         ("stream-preview.js", MONITOR),
@@ -777,6 +779,7 @@ async fn serve(
         .route("/", get(move || async move { Html(page) }))
         .route("/i18n.js", javascript(I18N))
         .route("/live.js", javascript(LIVE))
+        .route("/visitors.js", javascript(VISITORS))
         .route("/captions.js", javascript(CAPTIONS))
         .route("/caption-editor.js", javascript(CAPTION_EDITOR))
         .route("/stream-preview.js", javascript(MONITOR))
@@ -819,6 +822,8 @@ async fn serve(
                     post(models::pets::import)
                         .layer(DefaultBodyLimit::max(models::pets::MAX_UPLOAD)),
                 )
+                .route("/visitors", post(collection::visitors::list))
+                .route("/visitors/edit", post(collection::visitors::edit))
                 .route("/assistant", get(models::assistant::status))
                 .route("/assistant/start", post(models::assistant::start))
                 .route("/assistant/stop", post(models::assistant::stop))

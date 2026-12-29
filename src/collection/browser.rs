@@ -71,9 +71,9 @@ fn apply(report: &mut Detection, page: PageStatus) {
             {
                 report.session_id = page.session;
                 report.source = true;
-                report.capabilities = vec![Kind::Chat, Kind::Join];
+                report.capabilities = vec![Kind::Chat, Kind::Join, Kind::Gift];
                 if page.chat_rows_visible {
-                    "直播中，已看到聊天行。启动后只接收网页新增的聊天和明确的进场提示。"
+                    "直播中，已看到聊天行。启动后接收网页新增的聊天、进场和送礼提示。"
                 } else {
                     "直播中，聊天列表已加载，暂未看到消息行。启动后等待新的互动。"
                 }
@@ -192,7 +192,10 @@ impl Subscription {
             .events
             .into_iter()
             .map(|payload| {
-                if !matches!(payload, Payload::Chat { .. } | Payload::Join { .. }) {
+                if !matches!(
+                    payload,
+                    Payload::Chat { .. } | Payload::Join { .. } | Payload::Gift { .. }
+                ) {
                     return Err("invalid");
                 }
                 Ok(Frame {
@@ -258,7 +261,7 @@ mod tests {
                     assert_eq!(result.viewer_count, (state == State::Live).then_some(14));
                     assert_eq!(result.source, available);
                     assert_eq!(result.session_id.is_some(), available);
-                    assert_eq!(result.capabilities.len(), if available { 2 } else { 0 });
+                    assert_eq!(result.capabilities.len(), if available { 3 } else { 0 });
                     if state == State::Ended {
                         assert!(result.status == Status::Ended)
                     }
@@ -311,6 +314,7 @@ mod tests {
             "countOnly",
             "pendingBody",
             "messages",
+            "giftTab",
             "filters",
             "assistantTab",
             "assistantConsent",
@@ -467,8 +471,9 @@ mod tests {
                 r#"(() => {
             addRow('old','content-with-emoji-text','old')
             const row=addRow('new','content-with-emoji-text','直播已结束')
+            row.firstElementChild.dataset.userId='112233'
             row.parentElement.append(row)
-            addRow(null,'display-text','进入了直播间')
+            addRow(null,'display-text','进入了直播间').dataset.id='transient-banner'
             addRow(null,'display-text','为主播点赞了')
             addRow(null,'content-with-emoji-text','进入了直播间')
             return true
@@ -485,8 +490,23 @@ mod tests {
         assert!(
             matches!(&batch[0].payload,Payload::Chat{event_id,text,..} if event_id=="msg:new" && text=="直播已结束")
         );
-        assert!(matches!(&batch[1].payload, Payload::Join { .. }));
-        assert!(matches!(&batch[2].payload, Payload::Chat { .. }));
+        assert!(
+            matches!(&batch[0].payload,Payload::Chat{viewer_id:Some(key),..} if key=="uid:112233")
+        );
+        assert!(matches!(
+            &batch[1].payload,
+            Payload::Join {
+                viewer_id: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &batch[2].payload,
+            Payload::Chat {
+                viewer_id: None,
+                ..
+            }
+        ));
         assert!(sub.next().await.unwrap().is_empty());
         sub.browser.evaluate("setInfo(4);document.body.append(Object.assign(document.createElement('p'),{textContent:'直播已结束'}));true").await?;
         assert_eq!(
@@ -568,6 +588,7 @@ mod tests {
         use crate::collection::{tests::test_run, Current, Run};
         let (cancel, _closed) = tokio::sync::oneshot::channel();
         Current {
+            book: crate::collection::visitors::Book::memory(),
             run: Run {
                 room_id: sub.room.clone(),
                 session_id: sub.session.clone(),
@@ -576,7 +597,7 @@ mod tests {
                 ..test_run(started)
             },
             last_report: std::time::Instant::now(),
-            allowed: vec![Kind::Chat, Kind::Join],
+            allowed: vec![Kind::Chat, Kind::Join, Kind::Gift],
             seen: Default::default(),
             cancel: Some(cancel),
         }
@@ -931,6 +952,57 @@ mod tests {
                 ["模拟甲", "来了[加油]！"]
             ])
         );
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_rich_messages_to_console() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-virtual.js"))
+            .await?;
+        let started = crate::collection::now();
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-rich.js"))
+            .await?;
+        let batch = sub.next().await.unwrap();
+        let stats = sub.stats.unwrap();
+        // Repainting the same explicit gift ID must not add a second row.
+        assert_eq!(stats.gift_rows, 6);
+        assert_eq!(stats.chat_rows, 7);
+        assert_eq!(stats.emoji_rows, 6);
+        assert_eq!(stats.emoji_previews, 1);
+        let rows = displayed_events(&mut sub, started, batch).await?;
+        assert_eq!(
+            rows,
+            serde_json::json!([
+                ["独立提醒", "送出了[气球] ×6"],
+                ["后到的表情", "左[加油]右"],
+                ["图片", "✨  好"],
+                ["礼物丙", "赠送了鲜花 ×1"],
+                ["礼物乙", "送出了[小心心] ×5"],
+                ["礼物甲", "送出[玫瑰] ×2"],
+                ["通知", "送出了小心心 ×3"],
+                ["文字", "送出了玫瑰 ×8"],
+                ["标签", "[比心]"],
+                ["大表情", "[表情]"],
+                ["图文", "🎙️开始[笑][加油]中间[鼓掌]结束"],
+                ["纯表情", "[鼓掌]"]
+            ])
+        );
+        let check = sub.browser.evaluate(r#"(() => {
+            const root = document.getElementById('live').shadowRoot
+            const img = root.querySelector('.message img')
+            if (!img || !img.src.startsWith('data:image/webp;base64,') || img.alt !== '[红方块]' ||
+                img.previousSibling.data!=='✨ ' || img.nextSibling.data!==' 好') return false
+            root.getElementById('giftTab').click()
+            const gifts = root.querySelectorAll('#eventRows .event')
+            return gifts.length === 5 && [...gifts].every(row=>row.querySelector('.tag').textContent === '礼物')
+        })()"#).await?;
+        assert_eq!(check, true);
         assert!(sub.browser.close().await.is_none());
         Ok(())
     }

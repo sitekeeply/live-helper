@@ -6,7 +6,8 @@ mod browser;
 pub(crate) mod chromium;
 mod douyin;
 mod monitor;
-pub(crate) use monitor::supervise;
+pub mod visitors;
+pub(crate) use monitor::{automatic as monitoring_available, supervise, Schedule, DEFAULT_SECONDS};
 pub use monitor::{check, room};
 
 use crate::{bad, id, internal, App, Fault, R};
@@ -66,6 +67,7 @@ enum Status {
 enum Kind {
     Join,
     Chat,
+    Gift,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -175,8 +177,12 @@ async fn detect(room_id: String) -> R<(Detection, Option<Stream>)> {
         if report.room_id != room_id
             || (report.status == Status::Live
                 && !report.session_id.as_deref().is_some_and(valid_id))
-            || report.capabilities.len() > 2
-            || (report.capabilities.len() == 2 && report.capabilities[0] == report.capabilities[1])
+            || report.capabilities.len() > 3
+            || report
+                .capabilities
+                .iter()
+                .enumerate()
+                .any(|(i, kind)| report.capabilities[..i].contains(kind))
         {
             return Err(unavailable());
         }
@@ -263,12 +269,40 @@ enum Payload {
         nickname: String,
         viewer_id: Option<String>,
         text: String,
+        #[serde(default)]
+        icons: Vec<InlineIcon>,
     },
+    Gift {
+        event_id: String,
+        occurred_at: i64,
+        nickname: String,
+        viewer_id: Option<String>,
+        text: String,
+        #[serde(default)]
+        icons: Vec<InlineIcon>,
+    },
+}
+
+// Short, locally rasterized previews from the isolated DOM observer. Offsets
+// are JS string indices (UTF-16). Text alone remains the portable fallback.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct InlineIcon {
+    start: u16,
+    length: u16,
+    webp: String,
 }
 
 #[derive(Clone, Serialize)]
 struct Event {
     order: usize,
+    // Keep display-only notices out of model event IDs and backlog counts.
+    #[serde(skip)]
+    assistant_order: usize,
+    visitor: visitors::Policy,
+    // Removing an ignore rule never releases previously suppressed events.
+    #[serde(skip)]
+    suppressed: bool,
     #[serde(skip)]
     welcome_queued: bool,
     kind: Kind,
@@ -276,6 +310,8 @@ struct Event {
     occurred_at: i64,
     received_at: i64,
     text: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    icons: Vec<InlineIcon>,
 }
 
 // Counts only. Never log room/session IDs, page URLs, names or message text.
@@ -294,6 +330,12 @@ struct PageStats {
     empty_polls: u64,
     polls_with_body: u64,
     chat_rows: u64,
+    #[serde(default)]
+    emoji_rows: u64,
+    #[serde(default)]
+    emoji_previews: u64,
+    #[serde(default)]
+    gift_rows: u64,
     slot_reuses: u64,
     slot_redraws: u64,
 }
@@ -314,6 +356,7 @@ pub struct Run {
     gap_since: Option<i64>,
     event_count: usize,
     chat_count: usize,
+    gift_count: usize,
     page: Option<PageStats>,
     phase: &'static str,
     events: VecDeque<Event>,
@@ -360,8 +403,9 @@ impl Run {
                 "collection action={} source={} phase={} visible_rows={} ",
                 "dom_changes={} text_changes={} new_nodes={} ",
                 "candidate_rows={} unmatched_rows={} input_present={} empty_polls={} ",
-                "polls_with_body={} chat_rows={} slot_reuses={} slot_redraws={} ",
-                "events={} chat_count={} reason={}"
+                "polls_with_body={} chat_rows={} emoji_rows={} emoji_previews={} ",
+                "gift_rows={} slot_reuses={} slot_redraws={} ",
+                "events={} chat_count={} gift_count={} reason={}"
             ),
             action,
             source,
@@ -376,16 +420,21 @@ impl Run {
             page.empty_polls,
             page.polls_with_body,
             page.chat_rows,
+            page.emoji_rows,
+            page.emoji_previews,
+            page.gift_rows,
             page.slot_reuses,
             page.slot_redraws,
             self.event_count,
             self.chat_count,
+            self.gift_count,
             self.stop_reason.unwrap_or("-")
         );
     }
 }
 
 struct Current {
+    book: visitors::Book,
     run: Run,
     last_report: std::time::Instant,
     allowed: Vec<Kind>,
@@ -438,7 +487,7 @@ impl Current {
     }
 
     fn accept(&mut self, payload: Payload) -> R<()> {
-        let (kind, event_id, occurred_at, nickname, viewer_id, text) = match payload {
+        let (kind, event_id, occurred_at, nickname, viewer_id, text, icons) = match payload {
             Payload::DouyinComments { callback } => {
                 if !self.allowed.contains(&Kind::Chat) {
                     return Err(unavailable());
@@ -461,13 +510,22 @@ impl Current {
                 occurred_at,
                 nickname,
                 viewer_id,
-            } => (Kind::Join, event_id, occurred_at, nickname, viewer_id, None),
+            } => (
+                Kind::Join,
+                event_id,
+                occurred_at,
+                nickname,
+                viewer_id,
+                None,
+                Vec::new(),
+            ),
             Payload::Chat {
                 event_id,
                 occurred_at,
                 nickname,
                 viewer_id,
                 text,
+                icons,
             } => (
                 Kind::Chat,
                 event_id,
@@ -475,9 +533,31 @@ impl Current {
                 nickname,
                 viewer_id,
                 Some(text),
+                icons,
+            ),
+            Payload::Gift {
+                event_id,
+                occurred_at,
+                nickname,
+                viewer_id,
+                text,
+                icons,
+            } => (
+                Kind::Gift,
+                event_id,
+                occurred_at,
+                nickname,
+                viewer_id,
+                Some(text),
+                icons,
             ),
         };
         if !self.allowed.contains(&kind)
+            || (!icons.is_empty()
+                && (!self.run.browser
+                    || icons.len() > 6
+                    || icons.iter().map(|icon| icon.webp.len()).sum::<usize>() > 4096))
+            || (kind == Kind::Gift && nickname.trim().is_empty())
             || !valid_id(&event_id)
             || occurred_at <= 0
             || nickname.len() > 512
@@ -497,10 +577,25 @@ impl Current {
         }
         self.seen.insert(event_id);
         let received_at = now();
+        let visitor = match self.book.record(
+            &self.run,
+            kind,
+            viewer_id.as_deref(),
+            &nickname,
+            received_at,
+        ) {
+            Ok(v) => v,
+            Err(failure) => {
+                self.finish("visitors");
+                return Err(failure);
+            }
+        };
         self.run.last_received_at = Some(received_at);
         self.run.event_count += 1;
-        if kind == Kind::Chat {
-            self.run.chat_count += 1;
+        match kind {
+            Kind::Join => (),
+            Kind::Chat => self.run.chat_count += 1,
+            Kind::Gift => self.run.gift_count += 1,
         }
         // Retain the last 50 of each kind in arrival order. Evicting only
         // the oldest matching event keeps the newest 50 overall contiguous
@@ -512,12 +607,16 @@ impl Current {
         }
         self.run.events.push_back(Event {
             order: self.run.event_count,
+            assistant_order: self.run.position(),
+            suppressed: !visitor.allows(kind),
+            visitor,
             welcome_queued: false,
             kind,
             nickname,
             occurred_at,
             received_at,
             text,
+            icons,
         });
         Ok(())
     }
@@ -530,6 +629,7 @@ struct Lookup {
 
 #[derive(Default)]
 pub struct Collector {
+    directory: Mutex<Option<visitors::Book>>,
     monitor: monitor::Monitor,
     current: Mutex<Option<Current>>,
     // One live assistant per capture. A wake-up carries no audience data.
@@ -537,11 +637,15 @@ pub struct Collector {
     lookup: std::sync::Arc<tokio::sync::Mutex<Lookup>>,
 }
 
-// Narrow projection for the manually enabled assistant. Never forward the
+// Narrow projection for the authorized assistant. Never forward the
 // collector's room, session, browser state, viewer IDs or original event IDs.
 #[derive(Serialize)]
 pub(crate) struct Interaction {
     pub id: String,
+    #[serde(skip)]
+    pub visitor_id: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_host: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub welcome_queued: bool,
     #[serde(rename = "type")]
@@ -551,22 +655,56 @@ pub(crate) struct Interaction {
     text: Option<String>,
 }
 
+impl Event {
+    fn display_name(&self) -> &str {
+        if self.visitor.alias.is_empty() {
+            &self.nickname
+        } else {
+            &self.visitor.alias
+        }
+    }
+}
+
 impl Run {
+    fn apply_visitor(&mut self, policy: &visitors::Policy) {
+        for event in self.events.iter_mut().filter(|e| e.visitor.id == policy.id) {
+            event.suppressed |= !policy.allows(event.kind);
+            event.visitor = policy.clone();
+        }
+    }
+
+    fn eligible_after(&self, after: usize) -> impl Iterator<Item = &Event> {
+        self.events
+            .iter()
+            .rev()
+            .take_while(move |e| e.assistant_order > after)
+            // Gift notices have display permission only, including for an
+            // already running assistant. They cannot wake, prompt or greet.
+            .filter(|e| e.kind != Kind::Gift && !e.suppressed)
+    }
+
+    pub(crate) fn has_interactions(&self, after: usize) -> bool {
+        self.eligible_after(after).next().is_some()
+    }
+
+    // For local authorization and same-session stop latches only. Neither
+    // identifier is part of an interaction or a model request.
+    pub(crate) fn target(&self) -> (&str, &str) {
+        (&self.room_id, &self.session_id)
+    }
+
     pub(crate) fn position(&self) -> usize {
-        self.event_count
+        self.event_count - self.gift_count
     }
     // The source has already rejected duplicates and stale frames. Browser
     // polls and audience counters never create a welcome.
     fn arrivals_after(&self, after: usize) -> Option<(usize, Vec<&str>)> {
         let mut joins = self
-            .events
-            .iter()
-            .rev()
-            .take_while(|e| e.order > after)
+            .eligible_after(after)
             .filter(|e| e.kind == Kind::Join)
             .peekable();
-        let last = joins.peek()?.order;
-        let mut names: Vec<_> = joins.map(|event| event.nickname.as_str()).collect();
+        let last = joins.peek()?.assistant_order;
+        let mut names: Vec<_> = joins.map(Event::display_name).collect();
         names.reverse();
         Some((last, names))
     }
@@ -586,23 +724,21 @@ impl Run {
     pub(crate) fn interactions(&self, after: usize) -> Vec<Interaction> {
         // Backpressure uses a bounded recent snapshot. Do not catch up a long
         // backlog with extra calls or re-submit events covered by a prior batch.
-        let count = self
-            .event_count
-            .saturating_sub(after)
-            .min(self.events.len())
-            .min(ASSISTANT_WINDOW);
-        self.events
-            .iter()
-            .skip(self.events.len() - count)
-            .enumerate()
-            .map(|(i, event)| Interaction {
-                id: format!("event-{}", self.event_count - count + i + 1),
+        let mut recent: Vec<_> = self
+            .eligible_after(after)
+            .take(ASSISTANT_WINDOW)
+            .map(|event| Interaction {
+                id: format!("event-{}", event.assistant_order),
+                visitor_id: event.visitor.id,
+                is_host: event.visitor.is_host,
                 kind: event.kind,
                 welcome_queued: event.welcome_queued,
-                viewer: event.nickname.chars().take(40).collect(),
+                viewer: event.display_name().chars().take(40).collect(),
                 text: event.text.as_deref().map(|s| s.chars().take(240).collect()),
             })
-            .collect()
+            .collect();
+        recent.reverse();
+        recent
     }
 }
 
@@ -620,6 +756,14 @@ impl Collector {
             .ok_or_else(conflict)?;
         f(&run.run)
     }
+    pub(crate) fn active_id(&self) -> R<Option<String>> {
+        let guard = self.current.lock().map_err(|_| internal())?;
+        Ok(guard
+            .as_ref()
+            .filter(|c| c.cancel.is_some())
+            .map(|c| c.run.run_id.clone()))
+    }
+
     fn running(&self) -> R<bool> {
         Ok(self
             .current
@@ -719,18 +863,23 @@ impl Input {
 }
 
 pub async fn start(State(app): State<App>, Json(req): Json<Start>) -> R<Json<Run>> {
+    begin(&app, &req, None).await
+}
+
+async fn begin(app: &App, req: &Start, ticket: Option<u64>) -> R<Json<Run>> {
     let collector = &app.collector;
     // A scheduled recheck and a manual click can coincide. Serialize them
     // and validate the new result instead of consuming a stale ticket.
     let mut lookup = timeout(Duration::from_secs(23), collector.lookup.lock())
         .await
         .map_err(|_| conflict())?;
-    collector.permits_start(&req.room_id)?;
+    collector.permits_start(&req.room_id, ticket)?;
     if collector.running()? {
         return Err(conflict());
     }
+    let book = collector.book(&app.paths.data)?;
     let (mut report, stream) = detect(req.room_id.clone()).await.inspect_err(|err| {
-        collector.start_failed(&req.room_id, &req.session_id, None, err);
+        collector.start_failed(&req.room_id, &req.session_id, None, err, ticket);
     })?;
     #[cfg(unix)]
     if stream.is_none()
@@ -742,16 +891,17 @@ pub async fn start(State(app): State<App>, Json(req): Json<Start>) -> R<Json<Run
     {
         return Err(conflict());
     }
+    collector.permits_start(&req.room_id, ticket)?;
     lookup.checked = None;
     let mut input = Input::connect(&mut report, stream, &req.session_id)
         .await
         .inspect_err(|err| {
-            collector.start_failed(&req.room_id, &req.session_id, Some(&report), err);
+            collector.start_failed(&req.room_id, &req.session_id, Some(&report), err, ticket);
         })?;
     let run = Run {
         viewer_count: report.viewer_count,
         room_id: report.room_id,
-        session_id: req.session_id,
+        session_id: req.session_id.clone(),
         run_id: id(),
         browser: report.browser,
         started_at: now(),
@@ -762,21 +912,27 @@ pub async fn start(State(app): State<App>, Json(req): Json<Start>) -> R<Json<Run
         gap_since: None,
         event_count: 0,
         chat_count: 0,
+        gift_count: 0,
         phase: "waiting",
         page: None,
         events: VecDeque::new(),
     };
+    if let Err(error) = collector.permits_start(&run.room_id, ticket) {
+        input.close().await;
+        return Err(error);
+    }
     if let Err(error) = input.subscribe(&run, &report.capabilities).await {
-        collector.start_failed(&run.room_id, &run.session_id, None, &error);
+        collector.start_failed(&run.room_id, &run.session_id, None, &error, ticket);
         input.close().await;
         return Err(error);
     }
     let (cancel, closed) = oneshot::channel();
     let installed = {
         let mut slot = collector.current.lock().map_err(|_| internal())?;
-        collector.room_started(&run.room_id).map(|()| {
+        collector.room_started(&run.room_id, ticket).map(|()| {
             run.log("start");
             *slot = Some(Current {
+                book,
                 run: run.clone(),
                 last_report: std::time::Instant::now(),
                 allowed: report.capabilities,
@@ -789,6 +945,9 @@ pub async fn start(State(app): State<App>, Json(req): Json<Start>) -> R<Json<Run
         input.close().await;
         return Err(e);
     }
+    // Bind before consuming the first event so the initial greeting is not
+    // lost. The model may be unavailable without affecting collection.
+    crate::models::assistant::start_if_enabled(app, &run.run_id);
     tokio::spawn(collect(app.clone(), run.run_id.clone(), input, closed));
     Ok(Json(run))
 }
@@ -832,22 +991,33 @@ async fn collect(app: App, run_id: String, mut input: Input, mut closed: oneshot
             Err(reason) => current.finish(reason),
         }
         if current.cancel.is_none() {
-            app.collector
-                .room_stopped(current.run.stop_reason.unwrap_or("disconnected"));
+            app.collector.room_stopped(
+                current.run.stop_reason.unwrap_or("disconnected"),
+                &current.run.session_id,
+            );
             app.models.collection_ended(&run_id);
             break;
         }
-        if current.run.position() != before {
+        if current.run.has_interactions(before) {
             if let Some((order, names)) = current.run.arrivals_after(before) {
-                if app.models.viewer_arrived(&run_id, order, &names) {
+                let visitors = current
+                    .run
+                    .eligible_after(before)
+                    .filter(|e| e.kind == Kind::Join)
+                    .map(|e| e.visitor.id)
+                    .collect();
+                if app
+                    .models
+                    .visitors_arrived(&run_id, order, &names, visitors)
+                {
                     for event in current
                         .run
                         .events
                         .iter_mut()
                         .rev()
-                        .take_while(|e| e.order > before)
+                        .take_while(|e| e.assistant_order > before)
                     {
-                        event.welcome_queued = event.kind == Kind::Join;
+                        event.welcome_queued = event.kind == Kind::Join && !event.suppressed;
                     }
                 }
             }
@@ -870,9 +1040,13 @@ pub async fn stop(State(app): State<App>, Json(stop): Json<Stop>) -> R<Json<Run>
         .as_mut()
         .filter(|c| c.run.run_id == stop.run_id)
         .ok_or_else(conflict)?;
-    current.finish("manual");
-    app.collector.room_stopped("manual");
-    app.models.collection_ended(&stop.run_id);
+    if current.cancel.is_some() {
+        current.finish("manual");
+        app.collector
+            .room_stopped("manual", &current.run.session_id);
+        app.models.collection_ended(&stop.run_id);
+        crate::models::preferences::hold_collection(&app, &current.run);
+    }
     Ok(Json(current.run.clone()))
 }
 
@@ -906,6 +1080,7 @@ mod tests {
             gap_since: None,
             event_count: 0,
             chat_count: 0,
+            gift_count: 0,
             phase: "waiting",
             page: None,
             events: VecDeque::new(),
@@ -919,12 +1094,16 @@ mod tests {
         for i in 50..150 {
             run.events.push_back(Event {
                 order: i + 1,
+                assistant_order: i + 1,
+                visitor: Default::default(),
+                suppressed: false,
                 welcome_queued: false,
                 kind: if i == 148 { Kind::Join } else { Kind::Chat },
                 nickname: "示".repeat(45),
                 occurred_at: 1000,
                 received_at: 1000,
                 text: (i != 148).then(|| "文".repeat(300)),
+                icons: vec![],
             })
         }
         let (last, names) = run.arrivals_after(148).unwrap();
@@ -950,10 +1129,81 @@ mod tests {
     }
 
     #[test]
+    fn gift_display_is_bounded_and_separate_from_model_and_welcome_inputs() {
+        let started = now();
+        let mut current = Current {
+            book: visitors::Book::memory(),
+            run: test_run(started),
+            last_report: std::time::Instant::now(),
+            allowed: vec![Kind::Chat, Kind::Join],
+            seen: HashSet::new(),
+            cancel: Some(oneshot::channel().0),
+        };
+        let gift = |i: usize| Payload::Gift {
+            event_id: format!("gift-{i}"),
+            occurred_at: started,
+            viewer_id: None,
+            nickname: "送礼访客".into(),
+            text: format!("送出了鲜花 ×{i}"),
+            icons: vec![],
+        };
+        assert!(current.accept(gift(1)).is_err());
+        current.allowed.push(Kind::Gift);
+        current.accept(gift(1)).unwrap();
+        current.accept(gift(1)).unwrap();
+        assert_eq!(current.run.event_count, 1);
+        assert!(!current.run.has_interactions(0));
+        assert!(current.run.interactions(0).is_empty());
+        assert!(current.run.arrivals_after(0).is_none());
+        current.run.browser = true;
+        current
+            .accept(Payload::Chat {
+                event_id: id(),
+                occurred_at: started,
+                viewer_id: None,
+                nickname: "模拟甲".into(),
+                text: "[鼓掌]".into(),
+                icons: vec![InlineIcon {
+                    start: 0,
+                    length: 4,
+                    webp: "local-only".into(),
+                }],
+            })
+            .unwrap();
+        for i in 2..=70 {
+            current.accept(gift(i)).unwrap();
+        }
+        assert_eq!(current.run.events.len(), DISPLAY_LIMIT + 1);
+        assert_eq!(current.run.gift_count, 70);
+        assert_eq!(current.run.chat_count, 1);
+        assert_eq!(current.run.position(), 1);
+        assert!(!current.run.has_interactions(1));
+        let prompt = serde_json::to_value(current.run.interactions(0)).unwrap();
+        assert_eq!(
+            prompt,
+            serde_json::json!([{"id":"event-1","type":"chat","viewer":"模拟甲","text":"[鼓掌]"}])
+        );
+        current
+            .accept(Payload::Join {
+                event_id: id(),
+                occurred_at: started,
+                nickname: "模拟乙".into(),
+                viewer_id: None,
+            })
+            .unwrap();
+        assert_eq!(current.run.arrivals_after(1), Some((2, vec!["模拟乙"])));
+        assert_eq!(current.run.events.back().unwrap().order, 72);
+        assert!(current.run.arrivals_after(2).is_none());
+        current.finish("manual");
+        assert!(current.run.events.is_empty());
+    }
+
+    #[test]
     fn recent_events_are_bounded_per_kind_without_gaps_in_the_model_window() {
         let started = now();
         let (cancel, _rx) = oneshot::channel();
         let mut current = Current {
+            book: visitors::Book::memory(),
             run: test_run(started),
             last_report: std::time::Instant::now(),
             allowed: vec![Kind::Join, Kind::Chat],
@@ -970,6 +1220,7 @@ mod tests {
                 }
             } else {
                 Payload::Chat {
+                    icons: vec![],
                     event_id: id(),
                     occurred_at: started,
                     nickname: i.to_string(),
@@ -999,10 +1250,73 @@ mod tests {
     }
 
     #[test]
+    fn visitor_rules_apply_before_welcome_and_before_model_window() {
+        let started = now();
+        let mut current = Current {
+            book: visitors::Book::memory(),
+            run: test_run(started),
+            last_report: std::time::Instant::now(),
+            allowed: vec![Kind::Chat, Kind::Join],
+            seen: HashSet::new(),
+            cancel: Some(oneshot::channel().0),
+        };
+        let actor = |who: &str| Payload::Join {
+            event_id: id(),
+            occurred_at: started,
+            nickname: "同一昵称".into(),
+            viewer_id: Some(who.to_owned()),
+        };
+        let say = |who: &str, body: &str| Payload::Chat {
+            icons: vec![],
+            event_id: id(),
+            occurred_at: started,
+            nickname: "同一昵称".into(),
+            viewer_id: Some(who.to_owned()),
+            text: body.into(),
+        };
+        for who in ["host", "ignored", "audience"] {
+            current.accept(actor(who)).unwrap();
+        }
+        let mut rules: Vec<_> = current
+            .run
+            .events
+            .iter()
+            .map(|e| e.visitor.clone())
+            .collect();
+        rules[0].is_host = true;
+        rules[0].alias = "主播别名".into();
+        rules[1].ignored = true;
+        rules[2].alias = "小林".into();
+        current.accept(say("host", "主播发言")).unwrap();
+        current.accept(say("ignored", "忽略的聊天")).unwrap();
+        for policy in &rules {
+            current.run.apply_visitor(policy);
+        }
+        let (order, names) = current.run.arrivals_after(0).unwrap();
+        assert_eq!((order, names), (3, vec!["小林"]));
+        assert!(current.run.arrivals_after(3).is_none());
+        assert!(!current.run.has_interactions(4));
+        let events = serde_json::to_value(current.run.interactions(0)).unwrap();
+        assert_eq!(
+            events,
+            serde_json::json!([
+                {"id":"event-3","type":"join","viewer":"小林"},
+                {"id":"event-4","type":"chat","viewer":"主播别名","is_host":true,"text":"主播发言"}
+            ])
+        );
+        rules[1].ignored = false;
+        current.run.apply_visitor(&rules[1]);
+        assert!(!current.run.has_interactions(4));
+        assert_eq!(current.run.events.len(), 5);
+        assert_eq!(current.run.chat_count, 2);
+    }
+
+    #[test]
     fn guest_login_ends_run_and_preserves_gap() {
         let started = now();
         let (cancel, mut stopped) = oneshot::channel();
         let mut current = Current {
+            book: visitors::Book::memory(),
             run: Run {
                 browser: true,
                 ..test_run(started)
@@ -1014,6 +1328,7 @@ mod tests {
         };
         current
             .accept(Payload::Chat {
+                icons: vec![],
                 event_id: id(),
                 occurred_at: started,
                 nickname: "模拟".into(),
@@ -1061,6 +1376,7 @@ mod tests {
                 let mut run = test_run(now());
                 run.run_id = run_id.to_owned();
                 Current {
+                    book: visitors::Book::memory(),
                     run,
                     last_report: std::time::Instant::now(),
                     allowed: vec![Kind::Join, Kind::Chat],
@@ -1068,6 +1384,7 @@ mod tests {
                     cancel: Some(oneshot::channel().0),
                 }
             });
+            *self.directory.lock().unwrap() = Some(current.book.clone());
             assert_eq!(current.run.run_id, run_id);
             if with_events {
                 current
@@ -1080,6 +1397,7 @@ mod tests {
                     .unwrap();
                 current
                     .accept(Payload::Chat {
+                        icons: vec![],
                         event_id: id(),
                         occurred_at: now(),
                         nickname: "模拟".into(),
@@ -1152,6 +1470,7 @@ mod tests {
         let session = run.session_id.clone();
         let (tx, _rx) = oneshot::channel();
         let mut current = Current {
+            book: visitors::Book::memory(),
             last_report: std::time::Instant::now(),
             run,
             allowed: vec![Kind::Join],

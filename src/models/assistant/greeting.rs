@@ -112,7 +112,17 @@ impl Feed {
 impl Models {
     // Called under the collection lock, before waking the normal decision
     // loop. Only accepted joins supply display names, never chat or viewer IDs.
+    #[cfg(test)]
     pub(crate) fn viewer_arrived(&self, run_id: &str, order: usize, names: &[&str]) -> bool {
+        self.visitors_arrived(run_id, order, names, Vec::new())
+    }
+    pub(crate) fn visitors_arrived(
+        &self,
+        run_id: &str,
+        order: usize,
+        names: &[&str],
+        visitors: Vec<i64>,
+    ) -> bool {
         let Ok(mut guard) = self.inner.lock() else {
             return false;
         };
@@ -130,7 +140,7 @@ impl Models {
             return false;
         }
         let animate = active.feedback.animate;
-        let spoken = super::obs::welcome::reserve(s, order, names);
+        let spoken = super::obs::welcome::reserve(s, order, names, visitors);
         if !animate || s.assistant.manual_walking() {
             return spoken;
         }

@@ -103,7 +103,7 @@ a:hover { text-decoration: underline }
 .topbar, h1, #status, summary, .engine, .setting { display: flex; align-items: center }
 .topbar { min-height: 53px; gap: 24px; flex-wrap: wrap; row-gap: 8px; padding: 7px 16px }
 h1 { gap: 12px; margin-right: auto; font-size: 18px; letter-spacing: .02em }
-#live, #voiceStudio { min-width: 0; min-height: 0 }
+#live, #visitors, #voiceStudio { min-width: 0; min-height: 0 }
 #voiceStudio { display: flex; flex-direction: column }
 #appHeader { background: white; border-bottom: 1px solid var(--line) }
 .appNav, .appBrand, .appTabs { display: flex; align-items: center }
@@ -683,6 +683,9 @@ html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, b
       <button role="tab" id="liveTab" aria-controls="live" aria-selected="true">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8"/><circle cx="12" cy="12" r="2"/></svg>直播助理
       </button>
+      <button role="tab" id="visitorsTab" aria-controls="visitors" aria-selected="false" tabindex="-1">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2m.5-16a3.5 3.5 0 0 1 0 7m2 2a5 5 0 0 1 3.5 5v2"/></svg>访客管理
+      </button>
       <button role="tab" id="voiceTab" aria-controls="voiceStudio" aria-selected="false" tabindex="-1">
         <svg class="icon" aria-hidden="true"><use href="#mic"/></svg>音色控制台
       </button>
@@ -697,6 +700,8 @@ html:lang(en) .soundscape { mask-image: linear-gradient(to right, transparent, b
 <script src="pets.js"></script>
 <script src="stream-preview.js" data-hls-src="hls.light.min.js"></script>
 <script src="live.js"></script>
+<div id="visitors" role="tabpanel" aria-labelledby="visitorsTab" hidden></div>
+<script src="visitors.js"></script>
 <div id="voiceStudio" role="tabpanel" aria-labelledby="voiceTab" hidden>
 <header class="masthead">
   <div class="frame topbar">
@@ -1166,16 +1171,17 @@ function voiceColor(id) {
   const fixed = {opt1: 0, gptv2: 1, 'cosy-builtin': 2};
   return fixed[id] ?? Array.from(id).reduce((n, c) => (n + c.charCodeAt(0)) % 6, 0);
 }
-const tabs = [$('liveTab'), $('voiceTab')];
+const tabs = [$('liveTab'), $('visitorsTab'), $('voiceTab')];
 function activateTab(tab, persist = true) {
-  if (persist) $('live').saveStudio({voice_studio: tab === $('voiceTab')});
+  if (persist) $('live').saveStudio({voice_studio: tab === $('voiceTab'), visitor_page: tab === $('visitorsTab')});
   for (const item of tabs) {
     const selected = item === tab;
     item.setAttribute('aria-selected', String(selected));
     item.tabIndex = selected ? 0 : -1;
     $(item.getAttribute('aria-controls')).hidden = !selected;
   }
-  if (tab === $('liveTab')) {
+  $('visitors').setActive(tab === $('visitorsTab'));
+  if (tab !== $('voiceTab')) {
     $('voiceStudio').querySelectorAll('audio').forEach(audio => audio.pause());
   } else {
     selectVoice();
@@ -1212,14 +1218,15 @@ function selectVoice() {
   }
 }
 let preferredVoice = '';
-$('live').restoreAudition = ({voice, emotion: savedEmotion, show}) => {
+$('live').restoreAudition = ({voice, emotion: savedEmotion, show, visitors}) => {
   preferredVoice = voice || '';
   if (voices.some(v => v.id === preferredVoice)) {
     $('voiceSel').value = preferredVoice;
     selectVoice();
   }
   if (savedEmotion) selectEmotion(savedEmotion);
-  if (show) activateTab($('voiceTab'), false);
+  if (visitors) activateTab($('visitorsTab'), false);
+  else if (show) activateTab($('voiceTab'), false);
 };
 if ($('live').initialStudio) $('live').restoreAudition($('live').initialStudio);
 $('voiceSel').onchange = () => {

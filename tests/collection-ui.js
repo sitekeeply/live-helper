@@ -33,7 +33,7 @@
   const hasDiagnostics = () => !!view('#diagnostics,#browserStats,#received') ||
     /可测请求|累计候选|空响应|连接诊断/.test(host.shadowRoot.textContent)
   let poll, feedbackAnchor
-  const prefs={revision:'p',settings:{room_id:'',voice_id:'',role:null,obs:false,tab:'all',feedback:{speak:true,bubble:true,animate:true,walk:true}}}
+  const prefs={revision:'p',default_role:{name:'小满',prompt:'你是主播的宠物搭档。'},settings:{room_id:'',voice_id:'',role:null,obs:false,tab:'all',feedback:{speak:true,bubble:true,animate:true,walk:true}}}
   const assistant={name:'Codex',model:'default',provider:'codex',revision:'first',ready:true,
     interval:12,max_events:24,rows:[],active:null,obs:{supported:true,status:'idle',encoding:false,connected:false}}
   const feedbackTop=()=>{
@@ -130,10 +130,10 @@
   globalThis.verifyStep = step => {
     if (step === 'waiting') {
       if (!fitsPanel() || !text('#events').includes('等待') || hasDiagnostics()) return false
-      if (text('#events thead') !== '时间类型昵称发言内容') return false
+      if (text('#events thead') !== '时间类型昵称互动内容') return false
       const headers = view('#events thead tr').cells
       if (headers[3].offsetWidth <= headers[2].offsetWidth) return false
-      if (text('.filters') !== '全部进场聊天助理') return false
+      if (text('.filters') !== '全部进场聊天礼物助理') return false
       const buttons = [...view('.toolbar').querySelectorAll('button')]
       if (buttons.map(b => b.textContent).join('|') !== '房间设置|模型接入|OBS|停止采集') return false
       if (buttons.some(b => b.offsetTop !== buttons[0].offsetTop)) return false
@@ -180,6 +180,18 @@
       if (text('.message') !== '进入了直播间' || table().length !== 1) return false
       view('.filters button:nth-child(3)').click()
       if (text('.message') !== message || table().length !== 1) return false
+      view('.filters button:first-child').click()
+      status.event_count = 53
+      status.events.push(...Array.from({length:51},(_,i)=>({
+        kind:'gift', nickname:'G'+i, received_at:i+5, text:'送出了小心心 ×'+(i+1)
+      })))
+      status.events[52].icons=[{start:0,length:2,webp:'https://invalid.example/should-not-load'}]
+    } else if (step === 'giftTab') {
+      if(table().length!==50 || text('.message')!=='送出了小心心 ×51' || view('.message img'))return false
+      view('#giftTab').click()
+      if(table().length!==50 || text('.tag')!=='礼物' || text('.event b')!=='G50' || displayedRows()[49][0]!=='G1')return false
+      view('.filters button:nth-child(3)').click()
+      if (text('.message')!==message || table().length!==1) return false
       view('.filters button:first-child').click()
       status.event_count = 50
       status.events = Array.from({length:50}, (_,i) => ({

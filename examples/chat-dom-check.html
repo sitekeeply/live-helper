@@ -51,6 +51,8 @@ function inspectChat() {
   const name = '.webcast-chatroom___nickname'
   const wrapper = '.webcast-chatroom___item-wrapper'
   const body = '.webcast-chatroom___content-with-emoji-text'
+  const emoji = '.webcast-chatroom___content-with-emoji-emoji,.webcast-chatroom___emoji,.webcast-chatroom___sticker,[data-emoji],[data-emoji-name]'
+  const giftRow = '.webcast-chatroom___gift-message,[data-e2e="gift-message"]'
   function list() {
     const panels = shown(document, panel)
     for (const selector of ['.webcast-chatroom___list, #chatroom-list', '[role="log"]']) {
@@ -88,7 +90,7 @@ function inspectChat() {
     const items = current ? shown(current, row) : []
     const matches = items.filter(el => {
       const nick = el.querySelector(name)
-      const parts = shown(el, body)
+      const parts = shown(el, body + ',' + emoji)
       if (nick) return visible(nick) && parts.some(part => !nick.contains(part))
       // Count just the layout. Do not read names or even the separator text.
       const first = parts[0]
@@ -107,6 +109,8 @@ function inspectChat() {
     const lines = [
       '可见聊天区 ' + shown(document, panel).length + '，找到列表 ' + yes(current) + '，列表切换 ' + yes(current !== feed),
       '可见行 ' + start + ' → ' + items.length + '，符合昵称与正文结构 ' + matches.length + '，带消息 ID ' + ids.length,
+      '含表情节点的行 ' + items.filter(el => shown(el, emoji + ',' + body + ' img').length).length +
+        '，明确礼物容器 ' + (current ? shown(current, giftRow).length : 0),
       '列表变化 ' + changes + ' 次，其中文字变化 ' + texts + ' 次',
       '鼠标位置匹配列表 ' + yes(current && target && current.contains(target)) +
         '，匹配消息行 ' + yes(target?.closest(row)) + '，匹配正文 ' + yes(target?.closest(body))

@@ -261,6 +261,7 @@ impl Callback {
                 return Err(super::unavailable());
             }
             output.push(super::Payload::Chat {
+                icons: vec![],
                 event_id: item.msg_id.ok_or_else(super::unavailable)?,
                 occurred_at: item.timestamp.ok_or_else(super::unavailable)?,
                 nickname: item.nickname.ok_or_else(super::unavailable)?,

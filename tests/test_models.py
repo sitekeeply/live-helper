@@ -43,7 +43,8 @@ class Models(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=dict(os.environ, TTS_WB_HOME=str(self.root), TTS_WB_ALLOWED_HOST="*",
                      LIVE_HELPER_MODEL_HOSTS="voice.example.com", LIVE_HELPER_AGENT_SYSTEMD="0",
-                     LIVE_HELPER_BROWSER="0", LIVE_HELPER_ROOM_MONITOR="0", LIVE_HELPER_ROOM_ID="", LIVE_HELPER_SOURCE_PORT=""),
+                     LIVE_HELPER_BROWSER="0", LIVE_HELPER_ROOM_MONITOR=getattr(self, "monitor", "0"),
+                     LIVE_HELPER_ROOM_ID=getattr(self, "room", ""), LIVE_HELPER_SOURCE_PORT=getattr(self, "source_port", "")),
         )
         for _ in range(100):
             try:
@@ -226,6 +227,7 @@ class Models(unittest.TestCase):
         first = self.api("/preferences")
         voice = json.loads(self.http("/api/voices")[1])[0]["id"]
         saved = dict(room_id="000123", role=dict(name="小林",prompt="测试专用。"),
+                     room_check_enabled=True, room_check_seconds=60, auto_collect=False, auto_assistant=None,
                      obs=True, voice_id=voice, feedback=dict(speak=True,bubble=False,animate=True,walk=False),
                      feedback_weights=dict(walk=0,animate=100,speak=6,bubble=1),instant_join=False,
                      pet_prompt="测试宠物草稿",key_preview=True,tab="join",audition_voice_id=voice,
@@ -272,12 +274,18 @@ class Models(unittest.TestCase):
         legacy = dict(saved,feedback=dict(speak=True,bubble=False,animate=False))
         del legacy["feedback_weights"]
         del legacy["instant_join"]
+        for key in ("room_check_enabled","room_check_seconds","auto_collect","auto_assistant"):
+            del legacy[key]
         path.write_text(json.dumps(legacy))
         self.start()
         migrated=self.api("/preferences")["settings"]
         self.assertEqual(migrated["feedback"],dict(legacy["feedback"],walk=False))
         self.assertEqual(migrated["feedback_weights"],first["settings"]["feedback_weights"])
         self.assertTrue(migrated["instant_join"])
+        self.assertTrue(migrated["room_check_enabled"])
+        self.assertEqual(migrated["room_check_seconds"],60)
+        self.assertFalse(migrated["auto_collect"])
+        self.assertIsNone(migrated["auto_assistant"])
         self.assertEqual(migrated["role"],saved["role"])
         self.stop()
         path.write_text("{")
