@@ -146,12 +146,13 @@ impl Feed {
 }
 
 impl Models {
-    // Called under the collection lock, before waking the normal decision
-    // loop. Only accepted joins supply display names, never chat or viewer IDs.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn viewer_arrived(&self, run_id: &str, order: usize, names: &[&str]) -> bool {
         self.visitors_arrived(run_id, order, names, Vec::new())
     }
+
+    // Called under the collection lock, before waking the normal decision
+    // loop. Only accepted joins supply display names, never chat or viewer IDs.
     pub(crate) fn visitors_arrived(
         &self,
         run_id: &str,

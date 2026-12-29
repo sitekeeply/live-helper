@@ -31,6 +31,10 @@ class Source(socketserver.StreamRequestHandler):
         if not session or start["op"] != "subscribe" or start["session_id"] != session:
             server.invalid.set()
             return
+        # A stopped subscriber can still be waiting for EOF when the next
+        # subscription starts. Only the new connection may consume its events.
+        messages = queue.SimpleQueue()
+        server.messages = messages
         server.subscriptions.append(session)
         server.subscribing.set()
         if not server.allow.wait(5):
@@ -45,14 +49,14 @@ class Source(socketserver.StreamRequestHandler):
                                join, join, dict(join, kind="chat", event_id="2", text="模拟发言")])
             self.wfile.write(b"".join(json.dumps(f).encode() + b"\n" for f in frames))
             while not server.end.wait(.05):
-                if not server.messages.empty():
-                    batch = server.messages.get_nowait()
-                    for event in batch:
-                        frame = dict(state, occurred_at=start["since"], **event)
-                        self.wfile.write(json.dumps(frame).encode() + b"\n")
                 # Detect a closed subscriber without sending audience messages.
                 if select.select([self.connection], [], [], 0)[0]:
                     return
+                if not messages.empty():
+                    batch = messages.get_nowait()
+                    for event in batch:
+                        frame = dict(state, occurred_at=start["since"], **event)
+                        self.wfile.write(json.dumps(frame).encode() + b"\n")
             self.wfile.write(json.dumps(dict(state, kind="ended")).encode() + b"\n")
         except OSError:
             pass
@@ -65,7 +69,6 @@ class RoomStart(unittest.TestCase):
         source.capabilities = ["chat", "join"]
         source.session = "101"
         source.emit_first = False
-        source.messages = queue.SimpleQueue()
         source.probes = []
         source.subscriptions = []
         source.invalid = threading.Event()

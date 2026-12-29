@@ -93,14 +93,14 @@ impl Policy {
 impl Book {
     fn open(data: &Path) -> anyhow::Result<Self> {
         let dir = data.join("visitors");
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
         if !dir.try_exists()? {
-            builder.create(&dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            }
+            #[cfg(not(unix))]
+            fs::create_dir(&dir)?;
         }
         let meta = dir.symlink_metadata()?;
         anyhow::ensure!(meta.is_dir(), "invalid visitor directory");

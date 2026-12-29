@@ -834,8 +834,10 @@ async fn decode(input: Bytes) -> Result<Bytes> {
     // Some voices include a near-silent prefix. Retain 10 ms of pre-roll
     // before the first signal and leave quiet consonants and pauses intact.
     let lead = out
-        .chunks_exact(2)
-        .take_while(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() <= 16)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take_while(|b| i16::from_le_bytes(**b).unsigned_abs() <= 16)
         .count();
     let skip = if lead > SAMPLE_RATE * 30 / 1000 && lead < out.len() / 2 {
         lead - SAMPLE_RATE / 100
@@ -1219,7 +1221,9 @@ mod tests {
             .iter()
             .position(|frame| {
                 frame[..160 * 82 * 3]
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .filter(|pix| pix.iter().all(|c| *c > 215))
                     .take(100)
                     .count()
@@ -1695,9 +1699,10 @@ mod tests {
         assert_eq!(voice_onset(&pcm), None);
         pcm[..2].copy_from_slice(&12000i16.to_le_bytes());
         assert_eq!(voice_onset(&pcm), None);
-        for block in pcm[2400..].chunks_exact_mut(2) {
-            block.copy_from_slice(&(-360i16).to_le_bytes());
-        }
+        pcm[2400..]
+            .as_chunks_mut::<2>()
+            .0
+            .fill((-360i16).to_le_bytes());
         assert_eq!(voice_onset(&pcm), Some(1439));
     }
 
