@@ -292,21 +292,30 @@ class Models(unittest.TestCase):
         self.store.write_text(json.dumps(data))
         self.start()
 
+        payload = dict(vision, enabled=True)
+
+        def assert_enabled_without_input(settings):
+            self.assertNotIn("vision_target", settings)
+            self.assertEqual(settings["vision"], payload)
+            feed = self.api("/assistant")["vision"]
+            # There is no SRT sender. The asynchronous decoder may still be
+            # listening or may already be retrying, including after restart.
+            self.assertIn(feed["status"], ("waiting", "retrying"))
+            self.assertFalse(feed["independent"])
+            self.assertFalse(feed["working"])
+            self.assertEqual(feed["sent"], 0)
+
         def enable():
             revision = self.api("/assistant")["revision"]
-            payload = dict(vision, enabled=True)
             patch(400, vision=dict(payload, chat=False, timer=False), model_revision=revision)
             patch(409, vision=payload, model_revision=revision, room_id="456")
             result = patch(vision=payload, model_revision=revision)
-            self.assertNotIn("vision_target", result["settings"])
-            self.assertEqual(result["settings"]["vision"], payload)
-            self.assertEqual(self.api("/assistant")["vision"]["status"], "waiting")
+            assert_enabled_without_input(result["settings"])
 
         enable()
         self.stop()
         self.start()
-        self.assertTrue(self.api("/preferences")["settings"]["vision"]["enabled"])
-        self.assertEqual(self.api("/assistant")["vision"]["status"], "waiting")
+        assert_enabled_without_input(self.api("/preferences")["settings"])
         patch(vision=vision)
         self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
         enable()
