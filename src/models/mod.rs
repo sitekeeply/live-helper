@@ -7,9 +7,11 @@ mod catalog;
 mod codex;
 mod decision;
 mod grok;
+mod observer;
 pub mod pets;
 pub mod preferences;
 mod storage;
+mod vision;
 
 use super::{bad, internal, App, Fault, R};
 pub use api::worker;
@@ -71,6 +73,12 @@ impl Failure {
             Self::Limited
         } else if s.contains("403") || s.contains("permission") || s.contains("forbidden") {
             Self::Denied
+        } else if s.contains("image")
+            && (s.contains("not support")
+                || s.contains("unsupported")
+                || s.contains("invalid image"))
+        {
+            Self::Rejected
         } else if s.contains("timed out") || s.contains("timeout") {
             Self::Timeout
         } else if s.contains("session not found") || s.contains("unknown session") {
@@ -120,6 +128,41 @@ struct Reply {
     actual: Option<String>,
     handle: Option<String>,
 }
+// The transport shares authentication, never a prompt, schema or thread.
+#[derive(Clone, Copy)]
+enum Input<'a> {
+    Decision(&'a Batch),
+    Observe(&'a str),
+}
+impl<'a> From<&'a Batch> for Input<'a> {
+    fn from(batch: &'a Batch) -> Self {
+        Self::Decision(batch)
+    }
+}
+impl<'a> Input<'a> {
+    fn isolated(self) -> bool {
+        matches!(self, Self::Observe(_))
+    }
+    fn text(self) -> &'a str {
+        match self {
+            Self::Decision(batch) => &batch.input,
+            Self::Observe(_) => observer::QUESTION,
+        }
+    }
+    fn image(self) -> Option<&'a str> {
+        match self {
+            Self::Decision(batch) => batch.image.as_deref(),
+            Self::Observe(jpeg) => Some(jpeg),
+        }
+    }
+    fn schema(self) -> Value {
+        match self {
+            Self::Decision(batch) => batch.schema(),
+            Self::Observe(_) => observer::schema(),
+        }
+    }
+}
+
 struct Request {
     provider: &'static str,
     model: &'static str,
@@ -176,7 +219,7 @@ impl Request {
         if self.operation != Operation::Test || self.key.is_none() {
             return Err(Failure::Unconfigured);
         }
-        let reply = api::turn(self, batch).await?;
+        let reply = api::turn(self, batch.into()).await?;
         self.checked(batch, reply)
     }
 }
@@ -207,6 +250,7 @@ struct Job {
 }
 struct Runtime {
     assistant: assistant::Feed,
+    vision: vision::Hub,
     #[cfg(unix)]
     stream: assistant::obs::hls::Hub,
     pets: pets::Library,
@@ -235,6 +279,7 @@ impl Models {
             data: data.into(),
             inner: Mutex::new(Runtime {
                 assistant: Default::default(),
+                vision: Default::default(),
                 #[cfg(unix)]
                 stream: Default::default(),
                 pets: pets::Library::open(data),
@@ -316,7 +361,12 @@ impl Models {
         }
         if operation == Operation::Test {
             let s = current
-                .filter(|s| s.model == model.id)
+                // The live assistant checks the active model in activate().
+                // An observer may select another saved, tested model.
+                .filter(|s| {
+                    s.model == model.id
+                        || (!test_session && s.sessions.get(model.id).is_some_and(|q| q.turns > 0))
+                })
                 .ok_or_else(|| bad("请先保存要测试的模型配置"))?;
             if !agent && s.key.is_none() {
                 return Err(bad("请先保存 API Key"));
@@ -355,6 +405,7 @@ impl Models {
         state.preferences.check_target(&saved)?;
         storage::save(&self.data, &saved).map_err(|_| internal())?;
         state.saved = saved;
+        state.sync_vision();
         state.revision = id();
         Ok(())
     }

@@ -223,19 +223,116 @@ class Models(unittest.TestCase):
         self.api("/assistant/stop", dict(id="stale"), 409)
         self.assertEqual(self.api("/assistant"), state)
 
+    def test_observer_is_tested_separately_and_cannot_inherit_changed_credentials(self):
+        self.save(dict(self.config(), key=self.keys[0]))
+        self.stop()
+        data = json.loads(self.store.read_bytes())
+        profile = data["connections"]["openai"]
+        profile["sessions"]["gpt-4.1-mini"] = {"turns": 1}
+        profile["params"]["gpt-5-mini"] = {}
+        profile["sessions"]["gpt-5-mini"] = {"turns": 1}
+        self.store.write_text(json.dumps(data))
+        self.start()
+
+        def patch(code=200, **fields):
+            return self.api("/preferences", dict(revision=self.api("/preferences")["revision"], **fields), code)
+
+        patch(room_id="123")
+        state = self.api("/assistant")
+        observer = dict(provider="openai", model="gpt-5-mini")
+        self.assertEqual(state["model"], "gpt-4.1-mini")
+        self.assertEqual([v["model"] for v in state["vision_models"]], ["gpt-4.1-mini", "gpt-5-mini"])
+        vision = dict(enabled=True, address="srt://127.0.0.1:19096?mode=listener",
+                      size="1280x720", chat=True, timer=False, join=False, dedup=True,
+                      observer=observer)
+        rev = state["revision"]
+        for bad in [dict(provider="codex", model="default"), dict(provider="unknown", model="other")]:
+            patch(400, vision=dict(vision, observer=bad), model_revision=rev)
+        patch(422, vision=dict(vision, observer=dict(observer, host="other")), model_revision=rev)
+        patch(409, vision=vision, model_revision="stale")
+        result = patch(vision=vision, model_revision=rev)
+        self.assertEqual(result["settings"]["vision"], vision)
+        self.assertTrue(self.api("/assistant")["vision"]["independent"])
+        self.assertEqual(self.api("/assistant")["model"], "gpt-4.1-mini")
+        self.stop()
+        self.start()
+        self.assertEqual(self.api("/preferences")["settings"]["vision"]["observer"], observer)
+        self.assertTrue(self.api("/assistant")["vision"]["independent"])
+        self.save(dict(self.config(), key=self.keys[1]))
+        self.assertFalse(self.api("/preferences")["settings"]["vision"]["enabled"])
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
+        self.assertEqual(self.api("/assistant")["vision_models"], [])
+
+    def test_vision_is_opt_in_bound_to_room_and_model_and_revocable(self):
+        def patch(status=200, **fields):
+            revision = self.api("/preferences")["revision"]
+            return self.api("/preferences", dict(revision=revision, **fields), status)
+
+        self.assertNotIn("vision", self.api("/preferences")["settings"])
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
+        patch(room_id="123")
+        vision = dict(enabled=False, address="srt://127.0.0.1:19091?mode=listener",
+                      size="1280x720", chat=True, timer=True, join=False, dedup=True)
+        patch(vision=vision)
+        for bad in ["https://example.com", "srt://127.0.0.1:19091?passphrase=no",
+                    "srt://1.1.1.1:19091?mode=caller", "srt://127.0.0.1:1023"]:
+            patch(400, vision=dict(vision, address=bad))
+        patch(400, vision=dict(vision, size="9000x9000"))
+        patch(422, vision=dict(vision, unknown=True))
+        patch(422, vision_target=dict(provider="openai", model="gpt-4.1-mini"))
+        patch(409, vision=dict(vision, enabled=True), model_revision="stale")
+        self.assertEqual(self.api("/preferences")["settings"]["vision"], vision)
+
+        # A local checked profile with a dummy key. No assistant or room is
+        # started, and no image is sent to the provider.
+        self.save(dict(self.config(), key=self.keys[0]))
+        self.stop()
+        data = json.loads(self.store.read_bytes())
+        data["connections"]["openai"]["sessions"]["gpt-4.1-mini"] = {"turns": 1}
+        self.store.write_text(json.dumps(data))
+        self.start()
+
+        def enable():
+            revision = self.api("/assistant")["revision"]
+            payload = dict(vision, enabled=True)
+            patch(400, vision=dict(payload, chat=False, timer=False), model_revision=revision)
+            patch(409, vision=payload, model_revision=revision, room_id="456")
+            result = patch(vision=payload, model_revision=revision)
+            self.assertNotIn("vision_target", result["settings"])
+            self.assertEqual(result["settings"]["vision"], payload)
+            self.assertEqual(self.api("/assistant")["vision"]["status"], "waiting")
+
+        enable()
+        self.stop()
+        self.start()
+        self.assertTrue(self.api("/preferences")["settings"]["vision"]["enabled"])
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "waiting")
+        patch(vision=vision)
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
+        enable()
+        patch(room_id="456")
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
+        self.assertEqual(self.api("/preferences")["settings"]["vision"], vision)
+        enable()
+        self.save(dict(self.config(), key=self.keys[1]))
+        self.assertEqual(self.api("/assistant")["vision"]["status"], "off")
+        self.assertFalse(self.api("/preferences")["settings"]["vision"]["enabled"])
+
     def test_live_preferences_restore_after_restart_and_keep_run_state_out(self):
         first = self.api("/preferences")
         voice = json.loads(self.http("/api/voices")[1])[0]["id"]
         saved = dict(room_id="000123", role=dict(name="小林",prompt="测试专用。"),
                      room_check_enabled=True, room_check_seconds=60, auto_collect=False, auto_assistant=None,
                      obs=True, voice_id=voice, feedback=dict(speak=True,bubble=False,animate=True,walk=False),
-                     feedback_weights=dict(walk=0,animate=100,speak=6,bubble=1),instant_join=False,
+                     feedback_weights=dict(walk=0,animate=100,speak=6,bubble=1),instant_join=False,speech_motion="sequence",
                      pet_prompt="测试宠物草稿",key_preview=True,tab="join",audition_voice_id=voice,
                      audition_emotion="开心",voice_studio=True,preview_muted=True,preview_volume=43)
         self.assertEqual(first["settings"]["feedback_weights"],dict(walk=50,animate=30,speak=10,bubble=10))
         self.assertTrue(first["settings"]["instant_join"])
+        self.assertEqual(first["settings"]["speech_motion"],"auto")
         payload = dict(saved,revision=first["revision"])
         self.api("/preferences",dict(payload,instant_join="false"),422)
+        self.api("/preferences",dict(payload,speech_motion="unsupported"),422)
         for weight in (101,1001):
             self.api("/preferences",dict(payload,feedback_weights=dict(saved["feedback_weights"],walk=weight)),400)
         for invalid in (dict(walk=1), dict(saved["feedback_weights"],extra=1), dict(saved["feedback_weights"],speak=1.2), dict(saved["feedback_weights"],walk=-1)):

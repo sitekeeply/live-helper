@@ -49,6 +49,42 @@ h2 svg,#roomForm label svg{color:var(--purple);width:19px;height:19px}
 #live{font-size:14px;font-weight:600}
 #audience{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:#53566d;font-variant-numeric:tabular-nums;white-space:nowrap}
 #audience svg{width:17px;height:17px;color:var(--muted)}
+.persona-settings{gap:12px;min-width:0}
+.persona-settings>.setting{min-width:0;flex:1;gap:6px}
+#visionOpen{flex:0 0 auto;width:auto;position:relative}
+#visionOpen .arrow{display:none}
+#visionOpen.setting{padding-inline-end:10px}
+@media(max-width:1200px){.persona-settings{gap:8px}.persona-settings>.setting{gap:4px}}
+#visionOpen[data-on] svg:first-child,#visionInObs[data-on]{color:#107e60}
+#visionOpen[data-on]:after{content:"";position:absolute;right:0;top:calc(50% - 3px);width:6px;height:6px;background:#19ad82;border-radius:50%}
+#visionInObs{font-size:13px;padding:5px 9px;color:var(--purple)}
+#visionDialog{width:min(486px,94vw);max-height:94dvh}
+#visionForm{font-size:13px;min-width:0}
+#visionForm h2{gap:8px}
+#visionForm label{margin:12px 0 0;min-width:0}
+#visionForm .vision-power{margin:16px 0 0;border-top:1px solid var(--line);padding-top:14px}
+#visionForm .vision-power label,#visionForm fieldset label{margin:0}
+#visionForm .vision-power label{font-size:14px;font-weight:600;cursor:pointer}
+#visionScope,#visionAddressNote,#visionCounts{font-size:12px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+#visionScope,#visionAddressNote{margin:5px 0 0}
+#visionForm select{width:100%;min-width:0;text-overflow:ellipsis}
+#visionForm footer button{flex-shrink:0}
+#visionCounts{min-width:0}
+@media(max-height:780px){
+ #visionForm label,#visionForm fieldset,#visionForm .vision-power,#visionForm footer{margin-top:9px}
+ #visionForm .vision-power,#visionForm footer{padding-top:8px}
+}
+#visionForm .vision-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px}
+#visionForm input[type=text],#visionPeer{font:13px/1.6 ui-monospace,monospace}
+#visionPeer{background:#f7f8fc;flex:1;margin:0}
+#visionPeerRow .row{margin-top:6px}
+#visionForm fieldset{border:0;border-top:1px solid var(--line);padding:8px 0 0;margin:16px 0 0}
+#visionForm legend{padding:0 10px 0 0;font-weight:600}
+#visionForm fieldset .row{gap:22px;flex-wrap:wrap}
+#visionForm fieldset label,#visionForm label.row{display:flex;align-items:center;gap:7px;cursor:pointer}
+#visionForm input[type=checkbox]:not(.room-switch){width:15px;height:15px;margin:0;accent-color:var(--purple)}
+#visionError:not(:empty){margin-top:10px;color:#a33542}
+#visionForm footer{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
 #roomDialog{width:min(428px,94vw)}
 #roomOptions{margin-top:15px;border-block:1px solid var(--line);padding:4px 0}
 #roomOptions .row{min-height:44px;gap:10px}
@@ -460,7 +496,8 @@ ${previewMarkup('portrait','竖屏')}
 </div>
 <div class="actions" role="group" aria-label="发送动作到 OBS 视频流"></div>
 <button class="setting" id="petRate" aria-haspopup="dialog" disabled><i data-i="clock"></i>频率与权重<span class="end" id="petRateValue"></span><i data-i="right"></i></button>
-<button class="setting" data-open="role"><i data-i="user"></i>角色设定<span class="end" id="nameText"></span><i data-i="right"></i></button>
+<div class="row persona-settings"><button class="setting" data-open="role"><i data-i="user"></i>角色设定<span class="end" id="nameText"></span><i data-i="right"></i></button>
+<button id="visionOpen" type="button" class="setting" aria-haspopup="dialog" aria-controls="visionDialog"><i data-i="eye"></i>视觉感知<i data-i="right"></i></button></div>
 <label class="setting voice-setting" for="assistantVoice"><i data-i="logo"></i>助理音色
 <select id="assistantVoice" disabled><option value="">正在加载音色…</option></select>
 </label>
@@ -495,20 +532,54 @@ ${previewMarkup('portrait','竖屏')}
 <button id="roomDone" class="primary" type="submit">完成</button></footer>
 </form>
 </dialog>
+<dialog id="visionDialog" aria-labelledby="visionTitle">
+<form id="visionForm">
+<header class="row"><h2 id="visionTitle"><i data-i="eye"></i>视觉感知</h2>
+<button id="visionClose" type="button" class="bare end" aria-label="关闭视觉感知设置"><i data-i="close"></i></button></header>
+<div class="row vision-power">
+<label for="visionEnabled">允许助理查看画面</label>
+<span class="state end" id="visionState" role="status"></span>
+<input type="checkbox" class="room-switch" role="switch" id="visionEnabled" aria-describedby="visionScope">
+</div>
+<label>识图模型<select id="visionObserver" aria-describedby="visionScope"></select></label>
+<div id="visionScope"></div>
+<div class="vision-grid">
+<label>接入方式<select id="visionMode"><option value="listener">OBS 推流到服务器</option><option value="caller">服务器拉取 OBS</option></select></label>
+<label>截图尺寸<select id="visionSize">
+<option value="1280x720">1280 × 720</option><option value="960x540">960 × 540</option><option value="640x360">640 × 360</option>
+<option value="720x1280">720 × 1280</option><option value="540x960">540 × 960</option><option value="360x640">360 × 640</option>
+</select></label>
+</div>
+<label><span id="visionAddressLabel">SRT 输入地址</span>
+<input id="visionAddress" type="text" maxlength="160" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="srt://192.168.1.20:10080" aria-describedby="visionAddressNote"></label>
+<p id="visionAddressNote"></p>
+<div id="visionPeerRow" hidden><label for="visionPeer">OBS 端地址</label>
+<div class="row"><input id="visionPeer" readonly spellcheck="false"><button type="button" id="visionCopy">复制</button></div></div>
+<fieldset><legend>附图时机</legend><div class="row">
+<label><input id="visionChat" type="checkbox">聊天</label>
+<label><input id="visionTimer" type="checkbox">定时思考</label>
+<label><input id="visionJoin" type="checkbox">进场推理</label>
+</div></fieldset>
+<label class="row"><input type="checkbox" id="visionDedup">跳过重复画面</label>
+<div role="alert" id="visionError"></div>
+<footer class="row"><span id="visionCounts"></span><button type="submit" class="primary end" id="visionSave">保存</button></footer>
+</form>
+</dialog>
 <dialog id="assistantConfirm" aria-labelledby="assistantConfirmTitle">
 <form id="assistantConsent">
 <h2 id="assistantConfirmTitle">启动助理</h2>
 <p id="autoAssistantScope" hidden></p>
-<p>允许将新增进场、聊天、角色设定及动作信息发送至 <strong id="assistantTarget"></strong>。新互动会提前触发思考，无新消息时也会按间隔调用模型并消耗额度。</p>
+<p>允许将新增进场、聊天、角色设定及动作信息发送至 <strong id="assistantTarget"></strong>。<span id="visionConsent"></span>新互动会提前触发思考，无新消息时也会按间隔调用模型并消耗额度。</p>
 <label class="obs-choice"><input type="checkbox" id="assistantObs">输出助理反馈到 OBS</label>
 <div class="feedback-choices" id="startChoices" role="group" aria-label="允许的反馈类型"></div>
 <div class="row"><button type="button" id="assistantDismiss">取消</button><button type="submit" class="primary">确认启动</button></div>
 </form>
 </dialog>
-<dialog id="panel" aria-labelledby="heading"><form id="settings"><div class="row"><h2 id="heading"></h2><button class="bare end" type="button" id="close" aria-label="关闭"><i data-i="close"></i></button></div><div id="fields"></div><footer class="row"><button id="roleDefault" type="button" hidden>恢复默认</button><button class="primary" id="apply">确定</button></footer></form></dialog>`
+<dialog id="panel" aria-labelledby="heading"><form id="settings"><div class="row"><h2 id="heading"></h2><button id="visionInObs" type="button" aria-haspopup="dialog" aria-controls="visionDialog" hidden><i data-i="eye"></i>视觉感知</button><button class="bare end" type="button" id="close" aria-label="关闭"><i data-i="close"></i></button></div><div id="fields"></div><footer class="row"><button id="roleDefault" type="button" hidden>恢复默认</button><button class="primary" id="apply">确定</button></footer></form></dialog>`
 
 const $ = selector => root.querySelector(selector)
 const icons = {
+ eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
  nod:'M5 6l7 7 7-7M5 12l7 7 7-7',
  bow:'M5 6h8a6 6 0 0 1 6 6v5m-5-4 5 5 4-5M4 19h7',
  shake:'M2 12h20M6 8l-4 4 4 4m12-8 4 4-4 4',
@@ -559,8 +630,9 @@ async function preferenceRequest(body){
 function preferenceFailure(error){
  const message=error.name==='Error'?error.message:'配置保存失败，请检查连接'
  preferenceError.textContent=message
- const visible=root.querySelector('dialog[open] :is(#roleError,#obsError,#petPromptNote,#petTimingError)')
- if(visible)visible.textContent=message
+ const visible=root.querySelector('dialog[open] :is(#visionError,#roleError,#obsError,#petPromptNote,#petTimingError)')
+ if($('#visionDialog').open)$('#visionError').textContent=visionText(message)
+ else if(visible)visible.textContent=message
  if($('#roomDialog').open)$('#roomSaveError').textContent=message
 }
 function restorePreferences(data){
@@ -624,7 +696,7 @@ function flushPreferences(){
        roomOptions()
     }catch(error){
        // Never retry an unsuccessful grant on an unrelated edit.
-       if(error.stale||delta.auto_assistant||delta.auto_collect){
+       if(error.stale||delta.auto_assistant||delta.auto_collect||delta.vision){
         try{restorePreferences(await preferenceRequest())}catch{}
       }else pendingChanges={...delta,...pendingChanges}
       preferenceFailure(error)
@@ -634,6 +706,178 @@ function flushPreferences(){
    return true
  })().finally(()=>{preferenceTask=null})
  return preferenceTask
+}
+// A vision grant is explicit. Never put it back in the generic autosave
+// queue after a rejected request or replay it against a different model.
+const visionDialog=$('#visionDialog'), visionForm=$('#visionForm')
+const visionText=(source,...values)=>typeof t==='function'?t(source,...values):source.replace(/\{(\d+)\}/g,(_,i)=>values[i])
+if(typeof localizeElements==='function'){
+ localizeElements(visionDialog)
+ localizeElements($('#visionOpen'))
+ localizeElements($('#visionInObs'))
+}
+const visionFields=['chat','timer','join','dedup']
+const visionField=key=>$('#vision'+key[0].toUpperCase()+key.slice(1))
+let visionGrant=null, visionSaving=false
+function visionStatus(){
+ const v=assistant?.vision
+ const mode=v?.status||'off'
+ const reason=({auth:'识图授权失效',rejected:'模型拒绝图片',denied:'识图权限不足',limited:'识图限流',timeout:'识图超时',invalid:'描述格式错误',unavailable:'识图服务不可用'})[v?.reason]
+ const problem=reason&&!v?.working&&['receiving','text_only'].includes(mode)
+ const name=problem?visionText(reason):mode==='receiving'&&v?.working?visionText('正在识图'):visionText(({off:'已关闭',waiting:'等待视频',retrying:'正在重连',stale:'画面已过期',receiving:'正在接收',text_only:'模型未接收 · 仅文字',encode_failed:'截图失败 · 仅文字'})[mode]||'等待视频')
+ for(const id of ['#visionOpen','#visionInObs']){
+  const button=$(id)
+  button.toggleAttribute('data-on',mode==='receiving'&&!problem)
+  button.title=visionText('视觉感知')+' · '+name
+ }
+ $('#visionState').classList.toggle('good',mode==='receiving'&&!problem)
+ if($('#visionState').textContent!==name)$('#visionState').textContent=name
+ $('#visionCounts').textContent=mode==='off'?'':v.independent?
+   visionText('识图 {0} 次 · 主聊天确认 {1} 次 · 跳过重复 {2} 次',v.sent,v.accepted,v.skipped):
+   visionText('已附图 {0} 次 · 跳过重复 {1} 次',v.sent,v.skipped)
+}
+function visionAddress(){
+ const raw=$('#visionAddress').value.trim()
+ const match=/^srt:\/\/((?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5})(?:\?([^#]+))?$/.exec(raw)
+ if(!match)return
+ const params=new URLSearchParams(match[2]||'')
+ if([...params.keys()].some(k=>!['mode','latency'].includes(k)||params.getAll(k).length!==1)||
+   params.has('mode')&&!['caller','listener'].includes(params.get('mode'))||
+   params.has('latency')&&!/^\d+$/.test(params.get('latency')))return
+ const base='srt://'+match[1]
+ const suffix=params.has('latency')?'&latency='+params.get('latency'):''
+ return {mode:params.get('mode'),url:mode=>base+'?mode='+mode+suffix}
+}
+function syncVisionAddress(readMode=false){
+ const address=visionAddress(),mode=$('#visionMode')
+ if(address?.mode){
+  if(readMode)mode.value=address.mode
+  else if(mode.value!==address.mode)$('#visionAddress').value=address.url(mode.value)
+ }
+ const listen=mode.value==='listener'
+ $('#visionAddressLabel').textContent=visionText(listen?'服务器 SRT 监听地址':'OBS 的 SRT 地址')
+ $('#visionAddressNote').textContent=visionText(listen?'填写服务器局域网 IPv4 和独立端口。请勿使用宠物输出端口。':'填写 OBS 所在电脑的局域网 IPv4 和监听端口。')
+ $('#visionPeerRow').hidden=!address
+ $('#visionPeer').value=address?address.url(listen?'caller':'listener'):''
+ $('#visionCopy').textContent=visionText('复制')
+}
+function visionChoices(value){
+ const field=$('#visionObserver')
+ field.replaceChildren()
+ const choices=visionGrant.choices
+ const key=m=>m.provider+':'+m.model
+ for(const choice of choices){
+   field.add(new Option(visionText('独立识图 · {0} · {1}',choice.name,choice.model),key(choice)))
+ }
+ const direct=['codex','openai'].includes(visionGrant.provider)
+ if(direct)field.add(new Option(visionText('主聊天直接看图 · {0}',visionGrant.name+' · '+visionGrant.model),'direct'))
+ // Never silently redirect a saved grant to a different destination.
+ if(value?.observer)field.value=key(value.observer)
+ else if(value&&direct)field.value='direct'
+ else {
+   const first=choices.find(m=>m.provider==='codex'&&key(m)===key(visionGrant))||
+     choices.find(m=>m.provider==='codex')||choices.find(m=>key(m)===key(visionGrant))||choices[0]
+   if(first)field.value=key(first)
+ }
+ if(!field.value){
+   field.add(new Option(visionText('请选择已测试的识图模型'),'',true,true))
+   field.value=''
+ }
+}
+function selectedObserver(){
+ const item=visionGrant.choices.find(m=>m.provider+':'+m.model===$('#visionObserver').value)
+ if(item)return {provider:item.provider,model:item.model}
+}
+function visionControls(){
+ const problem=!visionGrant?.room?'请先在房间设置中填写房间号':
+   !visionGrant.ready?'请先连接并测试模型':
+   !$('#visionObserver').value?'请选择已测试的识图模型':''
+ const enabled=$('#visionEnabled')
+ enabled.disabled=!!problem&&!enabled.checked
+ const main=visionGrant.name+' · '+visionGrant.model
+ $('#visionScope').textContent=problem?visionText(problem):selectedObserver()?
+   visionText('主聊天 {0} 只收到文字描述。识图另计用量，不传音频。',main):
+   visionText('开启后会向 {0} 发送画面截图，可能保留在模型会话中。不会发送音频。',main)
+ $('#visionAddress').required=enabled.checked
+ $('#visionSave').textContent=visionText(enabled.checked&&!preferences.vision?.enabled?'保存并启用':'保存')
+}
+async function openVision(){
+ if(visionSaving||visionDialog.open)return
+ if(!preferencesVersion)await loadPreferences()
+ if(!await flushPreferences()||!preferences||visionDialog.open)return
+ const value=preferences.vision||{address:'',size:'1280x720',enabled:false,chat:true,timer:true,join:false,dedup:true}
+ visionGrant={revision:assistant?.revision,provider:assistant?.provider,model:assistant?.model,
+              name:assistant?.name||assistant?.provider,ready:assistant?.ready,room:preferences.room_id,
+              choices:assistant?.vision_models||[]}
+ visionChoices(preferences.vision)
+ $('#visionEnabled').checked=value.enabled
+ $('#visionAddress').value=value.address
+ $('#visionMode').value='listener'
+ $('#visionSize').value=value.size
+ for(const key of visionFields)visionField(key).checked=value[key]
+ $('#visionError').textContent=''
+ syncVisionAddress(true)
+ visionControls()
+ visionStatus()
+ visionDialog.showModal()
+}
+$('#visionOpen').onclick=$('#visionInObs').onclick=openVision
+$('#visionClose').onclick=()=>visionDialog.close()
+$('#visionEnabled').onchange=$('#visionObserver').onchange=visionControls
+$('#visionAddress').oninput=()=>syncVisionAddress(true)
+$('#visionMode').onchange=()=>syncVisionAddress()
+$('#visionCopy').onclick=async()=>{
+ const field=$('#visionPeer')
+ try{await navigator.clipboard.writeText(field.value)}catch{
+   field.focus();field.select()
+   if(!document.execCommand('copy'))return
+ }
+ $('#visionCopy').textContent=visionText('已复制')
+}
+visionForm.onsubmit=async e=>{
+ e.preventDefault()
+ if(visionSaving)return
+ const enabled=$('#visionEnabled').checked, address=visionAddress()
+ const vision={enabled,address:address?.url($('#visionMode').value)||'',size:$('#visionSize').value}
+ const observer=selectedObserver()
+ if(observer)vision.observer=observer
+ for(const key of visionFields)vision[key]=visionField(key).checked
+ const error=$('#visionError')
+ error.textContent=''
+ if(!address&&($('#visionAddress').value.trim()||enabled)){
+  error.textContent=visionText('请填写局域网 SRT 地址，仅支持 IPv4、端口、mode 和 latency')
+  $('#visionAddress').focus()
+  return
+ }
+ if(enabled&&!observer&&$('#visionObserver').value!=='direct'){
+   error.textContent=visionText('请选择已测试的识图模型')
+   return
+ }
+ if(enabled&&!vision.chat&&!vision.timer&&!vision.join){
+  error.textContent=visionText('请至少选择一种附图时机')
+  return
+ }
+ if(enabled&&(!visionGrant.revision||visionGrant.revision!==assistant?.revision||visionGrant.room!==preferences.room_id)){
+   error.textContent=visionText('房间或模型已变化，请重新打开设置')
+   return
+ }
+ visionSaving=true
+ $('#visionSave').disabled=true
+ try{
+   if(!await flushPreferences())return
+   if(enabled&&visionGrant.room!==preferences.room_id){
+     error.textContent=visionText('房间或模型已变化，请重新打开设置')
+     return
+   }
+   const update={vision}
+   if(enabled)update.model_revision=visionGrant.revision
+   if(!await remember(update))return
+   visionDialog.close()
+   syncAssistant()
+ }finally{
+   visionSaving=false
+   $('#visionSave').disabled=false
+ }
 }
 host.saveStudio=remember
 window.addEventListener('pagehide',flushPreferences)
@@ -679,7 +923,7 @@ function headerBottom(){return currentRows().closest('table').querySelector('th'
 function modelTitle(v){return v?.name ? v.name+(v.model&&v.model!=='default'?' · '+v.model:'') : ''}
 const choiceTypes=[['walk','行走'],['animate','动作'],['speak','语音'],['bubble','气泡']]
 const startChoices=$('#startChoices'),liveChoices=$('#liveChoices')
-const weightPanel=$('#feedbackWeights'),weightFields=[],instantJoin=$('#instantJoin')
+const weightPanel=$('#feedbackWeights'),weightFields=[],instantJoin=$('#instantJoin'),speechMotion=$('#speechMotion')
 let preferVoice=true, changingFeedback=false
 function newChoice(key,text){
  const label=document.createElement('label'),box=document.createElement('input')
@@ -731,6 +975,11 @@ function showWeights(){
  const task=assistant?.active,flags=task?.feedback||preferences?.feedback
  const weights=preferences?.feedback_weights
  const locked=assistantBusy||changingFeedback||!flags||!weights
+ if(speechMotion){
+   speechMotion.disabled=!preferences
+   const mode=preferences?.speech_motion||'auto'
+   if(speechMotion.value!==mode)speechMotion.value=mode
+ }
  if(instantJoin){
    instantJoin.checked=preferences?.instant_join!==false
    instantJoin.disabled=!preferences
@@ -769,6 +1018,9 @@ async function changeFeedback(key,checked){
    assistantControls()
    if(assistantError&&$('#petTiming')?.open)$('#petTimingError').textContent=assistantError
  }
+}
+if(speechMotion)speechMotion.onchange=async()=>{
+ if(!await remember({speech_motion:speechMotion.value}))showWeights()
 }
 if(instantJoin)instantJoin.onchange=async()=>{
  if(!await remember({instant_join:instantJoin.checked}))showWeights()
@@ -968,6 +1220,7 @@ function applyAssistant(v){
  const combined=filters[0].getAttribute('aria-pressed')==='true'
  const position=(isAssistant()||combined)&&changed ? readingPosition() : null
  assistant=v
+ visionStatus()
  readSpeechReceipt(v.obs)
  if(!preferencesVersion||v.preferences_revision&&v.preferences_revision!==preferencesVersion&&!preferenceTask)loadPreferences()
  updateObsState()
@@ -1043,6 +1296,9 @@ function confirmAssistant(automatic,finishRoom=false){
  $('#autoAssistantScope').hidden=!automatic
  $('#autoAssistantScope').textContent=automatic?'房间 '+room+' 每次开始采集时自动开启助理，服务重启后仍生效。'+(active?'本次助理继续运行。':activeRun?'确认后立即开启。':''):''
  $('#assistantTarget').textContent=modelTitle(assistant)
+ $('#visionConsent').textContent=preferences.vision?.enabled&&room===preferences.room_id?
+   (preferences.vision.observer?visionText('截图由 {0} 独立识别，主聊天只接收文字描述。',preferences.vision.observer.provider+' · '+preferences.vision.observer.model):
+    visionText('视觉感知已开启，符合条件的推理还会发送一张截图。')):''
  $('#assistantObs').checked=!!preferences.obs&&assistant.obs?.supported!==false
  $('#assistantObs').disabled=!!active||assistant.obs?.supported===false
  preferVoice=preferences.feedback.speak
@@ -2176,6 +2432,7 @@ for(const button of root.querySelectorAll('[data-open]')){
   const editing=current===config.role
   panel.toggleAttribute('data-role-editor',editing)
   panel.toggleAttribute('data-obs',current===config.obs)
+  $('#visionInObs').hidden=current!==config.obs
   $('#roleDefault').hidden=!editing
   if(editing)fillRole(current[3])
   $('#apply').textContent='完成'

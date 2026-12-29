@@ -37,6 +37,13 @@ globalThis.checkOverlay=async()=>{
   check(stage.dataset.action==='happy'&&!bubble.hidden&&bubble.textContent==='模拟气泡','bubble with simultaneous gesture')
   window.streamFrame(moved,{...speaking,gesture:'wave',gesture_index:0,gesture_elapsed_ms:650,elapsed_ms:650},null)
   check(stage.dataset.action==='wave'&&!bubble.hidden,'first pose of spoken group')
+  await new Promise(resolve=>setTimeout(resolve,100))
+  check(stage.dataset.action==='wave','no timer-driven gap before the next audio frame')
+  pet.actions.push({id:'cheer',frames:[1,2],frame_ms:80})
+  for(const [clock,cell] of [[0,1],[100,2],[160,1],[280,2],[320,1]]){
+    window.streamFrame(moved,{...speaking,gesture:'cheer',gesture_index:0,gesture_elapsed_ms:clock%160,elapsed_ms:clock})
+    check(+stage.dataset.frame===cell&&stage.dataset.action==='cheer','seeking repeated gesture by audio clock')
+  }
   window.streamFrame(moved,{...speaking,gesture:'happy',gesture_index:1,gesture_elapsed_ms:200,elapsed_ms:900},null)
   check(stage.dataset.action==='happy'&&bubble.textContent==='模拟播报','pose uses its own clock with one caption')
   window.streamFrame(moved,speaking,null,{id:'tap1',action:'wave',elapsed_ms:0})

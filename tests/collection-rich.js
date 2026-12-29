@@ -74,5 +74,42 @@
   gift.append(make('span',prefix+'nickname','独立提醒'), '送出了', icon({'data-gift-name':'气球'}))
   virtual.list.parentElement.append(gift)
   setTimeout(() => gift.append(' ×6'), 135)
+  // Synthetic variants: a dedicated card can reuse normal text spans.
+  // A notice may also have a separate verb and a rich gift name.
+  const text = value => make('span', prefix+'content-with-emoji-text', value)
+  const name = value => make('span', prefix+'nickname', value)
+  const item = (parent, id, ...parts) => {
+    const row = make('div', prefix+'item')
+    row.dataset.msgId = id
+    const label = make('span', prefix+'display-text')
+    label.append(...parts)
+    row.append(label)
+    parent.append(row)
+    return row
+  }
+  const rich = make('span', prefix+'gift-message')
+  rich.append(name('混排'), text('送出了'), icon({alt:'鲜花'}), text(' ×1'))
+  item(virtual.list, 'mixed', rich)
+  setTimeout(() => rich.lastChild.textContent = ' ×9', 130)
+  item(virtual.list, 'split', name('分段'), make('span','','送出'), text('星星 ×2'))
+  const side = make('div', prefix+'list')
+  virtual.list.parentElement.append(side)
+  const author = make('a', 'dynamic')
+  author.append(make('span','','副列表'))
+  item(side, 'side', author, make('span','','送出了花束 ×5'))
+  const brief = make('span', prefix+'gift-message')
+  brief.append(name('短提示'), text('送出'), icon({alt:'气球'}))
+  const flash = item(virtual.list, 'brief', brief)
+  const bottom = announce('浮条', '赠送了星星 ×3')
+  bottom.classList.remove(prefix+'item')
+  item(virtual.list, 'typed', name('无冒号聊天'), text('送出了花束 ×1'))
+  const missing = make('span', prefix+'gift-message')
+  missing.append(name('缺少礼物'), text('送出'))
+  const incomplete = item(virtual.list, 'incomplete', missing)
+  setTimeout(() => {
+    flash.remove()
+    bottom.remove()
+    incomplete.remove()
+  }, 180)
   return true
 })()

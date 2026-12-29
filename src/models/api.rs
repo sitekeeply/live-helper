@@ -1,10 +1,6 @@
 //! One request per helper process. Killing the child closes its socket on
 //! cancellation and keeps blocking TLS/DNS work off the Tokio runtime.
-use super::{
-    catalog,
-    decision::{Batch, RULES},
-    Failure, Reply, Request, Result,
-};
+use super::{catalog, decision::RULES, observer, Failure, Input, Reply, Request, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -22,17 +18,21 @@ struct Wire {
     key: String,
     params: catalog::Params,
     input: String,
+    image: Option<String>,
+    isolated: bool,
     schema: Value,
 }
 
-pub async fn turn(req: &Request, batch: &Batch) -> Result<Reply> {
+pub(super) async fn turn(req: &Request, data: Input<'_>) -> Result<Reply> {
     let wire = Wire {
         provider: req.provider.to_owned(),
         model: req.model.to_owned(),
         key: req.key.clone().ok_or(Failure::Unconfigured)?,
         params: req.params.clone(),
-        input: batch.input.clone(),
-        schema: batch.schema(),
+        input: data.text().to_owned(),
+        image: data.image().map(str::to_owned),
+        isolated: data.isolated(),
+        schema: data.schema(),
     };
     let mut process = Command::new(std::env::current_exe().map_err(|_| Failure::Unavailable)?);
     process.arg("--model-http-worker").env_clear();
@@ -69,7 +69,7 @@ pub fn worker() {
     let mut input = Vec::new();
     let result = io::stdin()
         .lock()
-        .take(64 * 1024)
+        .take(832 * 1024)
         .read_to_end(&mut input)
         .map_err(|_| Failure::InvalidOutput)
         .and_then(|_| serde_json::from_slice::<Wire>(&input).map_err(|_| Failure::InvalidOutput))
@@ -95,14 +95,35 @@ impl Wire {
             .model(&self.model)
             .and_then(|m| m.validate(&self.params))
             .ok_or(Failure::Rejected)?;
-        let mut v = json!({"model":self.model,"messages":[{"role":"system","content":RULES},{"role":"user","content":self.input}]});
+        let rules = if self.isolated {
+            if self.provider != "openai"
+                || self.image.is_none()
+                || self.schema != observer::schema()
+                || self.input != observer::QUESTION
+            {
+                return Err(Failure::Rejected);
+            }
+            observer::RULES
+        } else {
+            RULES
+        };
+        let mut v = json!({"model":self.model,"messages":[{"role":"system","content":rules},{"role":"user","content":self.input}]});
+        if let Some(url) = &self.image {
+            if provider.id != "openai" || !url.starts_with("data:image/jpeg;base64,") {
+                return Err(Failure::Rejected);
+            }
+            v["messages"][1]["content"] = json!([
+                {"type":"text","text":self.input},
+                {"type":"image_url","image_url":{"url":url}}
+            ]);
+        }
         for (name, value) in params {
             v[name] = value
         }
         match provider.id {
             "openai" => {
                 v["response_format"] = json!({"type":"json_schema","json_schema":{
-                "name":"live_helper_decision","strict":true,"schema":self.schema}})
+                "name": if self.isolated {"live_helper_observation"} else {"live_helper_decision"},"strict":true,"schema":self.schema}})
             }
             "deepseek" => {
                 v["thinking"] = json!({"type":"disabled"});
@@ -174,6 +195,7 @@ fn post(url: &str, key: &str, body: Value) -> Result<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Batch;
     #[test]
     fn every_api_builds_a_model_specific_request() {
         for p in catalog::directory()
@@ -188,6 +210,8 @@ mod tests {
                     params: Default::default(),
                     key: uuid::Uuid::new_v4().to_string(),
                     input: b.input.clone(),
+                    image: None,
+                    isolated: false,
                     schema: b.schema(),
                 };
                 let body = wire.body(&p).unwrap();
@@ -201,6 +225,34 @@ mod tests {
                 if p.id == "claude" || p.id == "kimi" {
                     assert!(body.get("temperature").is_none())
                 }
+                assert!(body["messages"][1]["content"].is_string());
+                wire.image = Some("data:image/jpeg;base64,/9j/2Q==".into());
+                if p.id == "openai" {
+                    let multi = wire.body(&p).unwrap();
+                    let parts = &multi["messages"][1]["content"];
+                    assert_eq!(parts[0]["text"], b.input);
+                    assert_eq!(
+                        parts[1]["image_url"]["url"],
+                        "data:image/jpeg;base64,/9j/2Q=="
+                    );
+                    wire.isolated = true;
+                    assert!(wire.body(&p).is_err());
+                    wire.input = observer::QUESTION.into();
+                    wire.schema = observer::schema();
+                    let vision = wire.body(&p).unwrap();
+                    assert_eq!(vision["messages"][0]["content"], observer::RULES);
+                    assert_eq!(
+                        vision["response_format"]["json_schema"]["schema"],
+                        observer::schema()
+                    );
+                    assert_eq!(
+                        vision["messages"][1]["content"][0]["text"],
+                        observer::QUESTION
+                    );
+                } else {
+                    assert!(matches!(wire.body(&p), Err(Failure::Rejected)));
+                }
+                wire.image = None;
                 wire.provider = "wrong-provider".into();
                 assert!(wire.body(&p).is_err());
             }

@@ -11,14 +11,17 @@
   const bottom = '.webcast-chatroom___bottom_message'
   const banner = tray + ',' + bottom
   const giftRow = '.webcast-chatroom___gift-message,[data-e2e="gift-message"]'
-  const rows = item + ',' + banner + ',' + giftRow
+  const messages = item + ',' + bottom + ',' + giftRow
+  const rows = messages + ',' + tray
   const nickname = '.webcast-chatroom___nickname'
   const wrapper = '.webcast-chatroom___item-wrapper'
   const body = '.webcast-chatroom___content-with-emoji-text'
   const notice = '.webcast-chatroom___display-text'
   const metrics = {
     dom_changes:0, text_changes:0, new_nodes:0, candidate_rows:0, unmatched_rows:0,
-    empty_polls:0, polls_with_body:0, chat_rows:0, emoji_rows:0, emoji_previews:0, gift_rows:0, slot_reuses:0, slot_redraws:0
+    empty_polls:0, polls_with_body:0, chat_rows:0, emoji_rows:0, emoji_previews:0,
+    gift_rows:0, unmatched_gift_rows:0, gift_tray_rows:0, gift_tray_changes:0,
+    slot_reuses:0, slot_redraws:0
   }
   // Count only completed, measurable responses to the page's own interaction
   // polls. Never fetch, replay or read a response. Opaque timings, cache hits
@@ -48,7 +51,7 @@
   const recentSlots = new Map()
   const pending = new Map()
   let queue = [], sequence = 0, bytes = 0, failure = null
-  let timer = null
+  let timer = null, timerAt = Infinity
   let lastCheck = 0
   const encoder = new TextEncoder()
   const size = value => encoder.encode(value).length
@@ -62,7 +65,7 @@
     return index && /^(0|[1-9][0-9]{0,14})$/.test(index) ? 'slot:' + index : null
   }
 
-  function chatName(row, part) {
+  function chatName(row, part, known) {
     // New room builds give the name a generated CSS class. Only accept a
     // colon-terminated sibling before the body in the same message wrapper.
     // Do not split the entire row: badges, links and the text may contain ':'.
@@ -71,7 +74,7 @@
     for (let container = part; container && container !== wrap; container = container.parentElement) {
       const name = container.previousElementSibling
       if (name?.matches('span,a') && !name.childElementCount && page.visible(name) &&
-          !name.matches(content + ',' + decoration) && colon.test(name.innerText)) return name
+          (name === known || !name.matches(content + ',' + decoration)) && colon.test(name.innerText)) return name
     }
     return null
   }
@@ -95,6 +98,7 @@
   const image = emoji + ',img,[role="img"],.webcast-chatroom___gift-icon,[data-gift-name]'
   const content = body + ',' + image
   const giftLabel = giftRow + ',.webcast-chatroom___gift,.webcast-chatroom___gift-text'
+  const inlineGiftIcon = 'span > img:first-child'
   const giftAction = /^(?:给主播)?(?:送出了?|送给(?:了)?主播|送了|赠送了?)/
   const colon = /[:：]\s*$/
   let previewBytes = 0
@@ -132,13 +136,16 @@
     } catch { /* A cross-origin image without permission keeps its text label. */ }
   }
 
-  function richText(nodes, fallback) {
+  function richText(nodes, fallback, previews = true) {
     const icons = []
-    let text = '', total = 0, hasImage = false
+    let text = '', total = 0, hasImage = false, firstText = null
     function visit(node) {
       if (text.length > 8192) return
       if (node.nodeType === Node.TEXT_NODE) {
-        if (page.visible(node.parentElement)) text += node.data
+        if (page.visible(node.parentElement)) {
+          if (!firstText && node.data.trim()) firstText = node.parentElement
+          text += node.data
+        }
         return
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(decoration) || !page.visible(node)) return
@@ -148,7 +155,7 @@
         if (img && !page.visible(img)) return
         hasImage = true
         const label = imageLabel(img) || imageLabel(node) || node.innerText?.trim() || fallback
-        const webp = icons.length < 6 && total < 4096 && thumbnail(img)
+        const webp = previews && icons.length < 6 && total < 4096 && thumbnail(img)
         if (webp && total + webp.length <= 4096) {
           icons.push({start:text.length, length:label.length, webp})
           total += webp.length
@@ -162,7 +169,7 @@
     for (const node of nodes) visit(node)
     const trim = text.length - text.trimStart().length
     for (const icon of icons) icon.start -= trim
-    return {text:text.trim(), icons, hasImage}
+    return {text:text.trim(), icons, hasImage, firstText}
   }
 
   function chatParts(row, known) {
@@ -197,32 +204,88 @@
     return {name, parts}
   }
 
-  // A dedicated notice or a split action after a separate, non-chat name
-  // is required. Never split a chat string, nickname, price or total count.
-  function giftParts(row, known) {
-    const scope = row.matches(giftRow) ? row : row.querySelector(giftLabel + ',' + notice) ||
-      row.querySelector(wrapper) || (known || row.matches(bottom) && row.parentElement?.matches(tray) ? row : null)
-    if (!scope || !page.visible(scope) || row.querySelector(body)) return
+  // Gifts can use the same text spans as chat. The verb must belong to
+  // a gift container or be a separate action outside the viewer's body.
+  function giftMarker(row) {
+    if (row.matches(giftRow)) return row
+    let label
+    for (const el of row.querySelectorAll(giftLabel + ',' + notice)) {
+      if (!page.visible(el) || el.closest(decoration + ',' + body)) continue
+      if (el.matches(giftLabel)) return el
+      label ||= el
+    }
+    return label
+  }
+
+  // Some virtual-list gifts look like chat, down to the colon after the
+  // author. Read the separate label (including all-digit names), never the
+  // icon URL or alt. A typed sentence or an emoji in a chat body is not a gift.
+  function inlineGiftParts(row, known) {
+    for (const icon of row.querySelectorAll(inlineGiftIcon)) {
+      const verb = icon.previousSibling
+      if (verb?.nodeType !== Node.TEXT_NODE || icon.closest(decoration + ',' + emoji)) continue
+      const action = verb.data.trim()
+      if (giftAction.exec(action)?.[0] !== action) continue
+      const line = icon.parentElement
+      const name = chatName(row, line, known)
+      if (!name || !page.visible(line) || name.parentElement.closest(decoration + ',' + body)) continue
+      const label = icon.nextElementSibling
+      const amount = label?.nextElementSibling
+      // Hold partial cards for the normal bounded retry. Do not forward
+      // them as chat while the renderer is still mounting the count.
+      if (!label?.matches('span') || !amount?.matches('span:last-child') ||
+          !page.visible(label) || !page.visible(amount) ||
+          line.querySelector(decoration + ',' + emoji) ||
+          [...line.childNodes].some(n => n !== verb && n.nodeType === Node.TEXT_NODE && n.data.trim())) return {name}
+      const gift = label.innerText.trim().replace(/\s+/gu, ' ')
+      const count = /^[×xX]\s*([0-9]+)$/u.exec(amount.innerText.trim())?.[1]
+      if (!gift || !count || !/[1-9]/.test(count)) return {name}
+      const text = action + gift + ' ×' + count
+      if (size(text) > 1024) return {name}
+      return {name, rich:{text, icons:[]}}
+    }
+  }
+
+  function giftParts(row, known, inFeed, marker, snapshot) {
+    const mixed = row.querySelector(body)
+    if (mixed && !marker) return
+    if (inFeed && !marker) {
+      const inline = inlineGiftParts(row, known)
+      if (inline) return inline
+    }
+    const inTray = row.matches(bottom) && row.parentElement?.matches(tray)
+    if (!marker && !inFeed && !inTray) return
+    const label = marker?.closest(notice)
+    const scope = label && row.contains(label) ? label :
+      marker || row.querySelector(wrapper) || (known || inTray ? row : null)
+    if (!scope || !page.visible(scope)) return
     let name = known
     if (!name) {
       for (const text of textNodes(scope)) {
-        if (!giftAction.test(text.data.trimStart()) || text.parentElement.closest(decoration + ',' + body)) continue
+        const el = text.parentElement
+        if (!giftAction.test(text.data.trimStart()) || !page.visible(el) || el.closest(decoration)) continue
         for (let node = text; node && node !== row; node = node.parentElement) {
           const prev = node.previousElementSibling
           if (!prev) continue
-          if (prev.matches('span,a') && !prev.childElementCount && !prev.matches(decoration + ',' + body)) name = prev
+          if (prev.matches('span,a') && !prev.matches(decoration + ',' + content) &&
+              !prev.querySelector(decoration + ',' + content) && page.visible(prev)) name = prev
           break
         }
         if (name) break
       }
     }
-    if (!name || !page.visible(name)) return
+    if (!name || !page.visible(name) || name.parentElement?.closest(decoration + ',' + body)) return
     if (colon.test(name.innerText) && !scope.matches(giftLabel) &&
         (!scope.matches(notice) || scope.contains(name))) return
     const parts = afterName(row, name)
-    const rich = richText(parts, '[礼物]')
+    const rich = richText(parts, '[礼物]', !snapshot)
     const action = giftAction.exec(rich.text)
     if (!action || !rich.text.slice(action[0].length).trim() || size(rich.text) > 1024) return
+    if (mixed) {
+      const verb = rich.firstText
+      if (!verb || !scope.contains(verb)) return
+      if (verb.closest(body) && !(marker.matches(giftLabel) && marker.contains(verb))) return
+    }
     return {name, rich}
   }
 
@@ -303,8 +366,9 @@
     return redraw
   }
 
-  function read(row, {at, id, updated, order}) {
-    if (!root.contains(row) || !page.visible(row)) return
+  function read(row, entry, snapshot = false) {
+    const {at, id, updated} = entry
+    if (!root.contains(row) || !page.visible(row) || row.closest(decoration)) return
     if (id !== rowKey(row)) return
     if (id && initialIds.has(id)) { handled.set(row, id); return true }
     const virtual = id?.startsWith('slot:')
@@ -322,7 +386,14 @@
     }
     const inFeed = feed.contains(row) && row.matches(item)
     const known = row.querySelector(nickname)
-    const gift = (inFeed || row.matches(bottom + ',' + giftRow)) && giftParts(row, known)
+    // The room may mount a second notice list alongside the active chat.
+    // Only explicit notices may use that path. Keep ordinary chats in feed.
+    const marker = giftMarker(row)
+    const gift = !row.matches(tray) && giftParts(row, known, inFeed, marker, snapshot)
+    const marked = !!gift || marker?.matches(giftLabel)
+    if (marked) entry.marked = true
+    // Incomplete gift cards must never enter the assistant as chat.
+    if (!gift?.rich && (snapshot || marked)) return
     const chat = !gift && inFeed && chatParts(row, known)
     const join = !chat && !gift && joinParts(row)
     const name = chat?.name || gift?.name || known || join?.name
@@ -351,7 +422,15 @@
       if (!/^(?:进入了?直播间|加入了?直播间|来了)[!！]?$/.test(text)) return
       message.kind = 'join'
     }
-    if (virtual && slotRedraw(row, id, message)) {
+    if (snapshot) {
+      entry.gift = message
+      return
+    }
+    return emit(row, entry, message, hasEmoji)
+  }
+
+  function emit(row, {id, order}, message, hasEmoji = false) {
+    if (id?.startsWith('slot:') && slotRedraw(row, id, message)) {
       handled.set(row, id)
       metrics.slot_redraws++
       return true
@@ -394,9 +473,9 @@
     if (!row || !root.contains(row)) return
     // A tray is a container, not a single message. Otherwise keep the
     // outer item when a renderer nests a notice inside the item.
-    if (row.matches(tray) && row.querySelector(item + ',' + giftRow)) return
+    if (row.matches(tray) && row.querySelector(messages)) return
     const parent = row.parentElement?.closest(rows)
-    if (parent && root.contains(parent) && !(parent.matches(tray) && row.matches(item + ',' + giftRow))) {
+    if (parent && root.contains(parent) && !(parent.matches(tray) && row.matches(messages))) {
       return consider(parent, mutation)
     }
     const id = rowKey(row)
@@ -469,11 +548,135 @@
     attributeFilter:['data-msg-id','data-message-id','data-index','class','alt','title','aria-label','data-emoji-name','data-emoji']
   })
 
+  // The player's two gift lanes are siblings of the chat panel. Subscribe
+  // only to the tray plugin, never the purchase menu or effect canvas.
+  const traySelector = '#GiftTrayLayout .GiftTrayPlugin'
+  const ignoreTray = 'button,[role=button],input,textarea,[contenteditable=true],canvas,script,style,' +
+    '[class*="badge" i],[class*="avatar" i],[class*="level" i],[class*="medal" i]'
+  const lanes = new Map()
+  let surface = null, trayDirty = false
+  const trayObserver = new MutationObserver(changes => {
+    if (failure) return
+    metrics.gift_tray_changes += changes.length
+    trayDirty = true
+    scheduleRead(32)
+  })
+
+  function trayGift(slot) {
+    if (!page.visible(slot)) return
+    let sender
+    for (const text of textNodes(slot)) {
+      const el = text.parentElement
+      if (el.closest(ignoreTray) || !page.visible(el) ||
+          el.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true}) === false) continue
+      const value = text.data.trim()
+      if (!value) continue
+      if (!sender) {
+        if (colon.test(value) || size(value) > 512 || /^[xX×]\s*\d+$/.test(value)) return
+        sender = {el, value}
+        continue
+      }
+      // Require two independently rendered labels. A graphic, a price,
+      // a combined free-form sentence or a combo number cannot identify a gift.
+      if (sender.el === el || (!giftAction.test(value) && value !== '送')) return
+      const rich = richText([text, ...afterName(slot, text)], '[礼物]', false)
+      const prefix = giftAction.exec(rich.text)?.[0] || '送'
+      const label = rich.text.slice(prefix.length).trim()
+      if (!label || /^(?:[xX×]\s*)?\d+$/.test(label) || size(rich.text) > 1024) return
+      return {kind:'gift', nickname:sender.value, text:rich.text, viewer_id:authorKey(slot, sender.el)}
+    }
+  }
+
+  // A count redraw is not a new sender or gift. This comparison is confined
+  // to one continuously occupied lane and never merges independent viewers.
+  function sameTrayGift(a, b) {
+    const withoutCount = value => value.replace(/\s*[xX×]\s*\d+$/, '')
+    return a.nickname === b.nickname && a.viewer_id === b.viewer_id &&
+      withoutCount(a.text) === withoutCount(b.text)
+  }
+
+  function finishLane(lane) {
+    if (!lane || lane.old || lane.done) return
+    if (lane.message) {
+      if (emit(lane.slot, lane, lane.message)) metrics.gift_tray_rows++
+    } else {
+      metrics.unmatched_rows++
+      metrics.unmatched_gift_rows++
+    }
+    lane.done = true
+  }
+
+  function checkTray(now, initialScan = false) {
+    const current = surface?.isConnected && surface.matches(traySelector) ?
+      surface : root.ownerDocument?.querySelector(traySelector)
+    if (current !== surface) {
+      trayObserver.disconnect()
+      surface = current
+      trayDirty = true
+      if (surface) {
+        trayObserver.observe(surface, {
+          childList:true, subtree:true, characterData:true,
+          attributeFilter:['data-msg-id','data-message-id','alt','aria-label','title','data-gift-name']
+        })
+      }
+    }
+    let delay = Infinity
+    if (!trayDirty && ![...lanes.values()].some(lane => !lane.done && !lane.old)) return delay
+    trayDirty = false
+    // A lane is a display position, never an event ID. The current player
+    // contains a group of independent slots, including empty ones.
+    const slots = surface?.querySelectorAll(':scope > div > div') || []
+    if (slots.length > 8) { lanes.clear(); return delay }
+    const keys = new Set(lanes.keys())
+    for (let index = 0; index < slots.length; index++) {
+      const slot = slots[index]
+      if (slot.closest(ignoreTray) || slot.querySelector(body + ',button,[role=button]') ||
+          textNodes(slot).next().done) continue
+      keys.delete(index)
+      const source = slot.querySelector('[data-msg-id],[data-message-id]')
+      const id = rowKey(slot) || (source && rowKey(source))
+      let lane = lanes.get(index)
+      if (initialScan || id && initialIds.has(id)) {
+        if (id) initialIds.add(id)
+        lanes.set(index, {slot, id, old:true})
+        continue
+      }
+      if (lane?.old && (!id || id === lane.id)) continue
+      if (lane?.done && lane.message && id && id === lane.id) continue
+      const message = trayGift(slot)
+      const different = message && lane?.message && !sameTrayGift(message, lane.message)
+      // A renderer may attach the ID to an existing card after its text.
+      // Adopt it before emitting instead of turning the update into a replay.
+      if (id && lane && !lane.old && !lane.id && !different) lane.id = id
+      const changed = lane && ((id ? id !== lane.id : different) ||
+        (lane.done && !lane.message && message))
+      if (!lane || changed) {
+        finishLane(lane)
+        lane = {slot, id, at:now, order:++sequence}
+        lanes.set(index, lane)
+        metrics.candidate_rows++
+      }
+      if (lane.done) continue
+      if (message) lane.message = {...message, occurred_at:lane.at}
+      const wait = lane.at + (lane.message ? 210 : 1400) - now
+      if (wait > 0) delay = Math.min(delay, wait, lane.message ? 210 : 110)
+      else finishLane(lane)
+    }
+    for (const index of keys) {
+      finishLane(lanes.get(index))
+      lanes.delete(index)
+    }
+    return delay
+  }
+  checkTray(Date.now(), true)
+
   function finish(state) {
     failure = state
     if (timer !== null) clearTimeout(timer)
     timer = null
     observer.disconnect()
+    trayObserver.disconnect()
+    lanes.clear()
     timings?.disconnect()
     pending.clear()
     initialSlots.clear()
@@ -485,12 +688,24 @@
   // A visible row may disappear before the next Rust poll. Snapshot settled
   // rows inside the isolated world, using a single timer for the whole batch.
   function scheduleRead(delay) {
-    if (timer === null) timer = setTimeout(() => {
+    const due = Date.now() + delay
+    if (timer !== null && due >= timerAt) return
+    if (timer !== null) clearTimeout(timer)
+    timerAt = due
+    timer = setTimeout(() => {
       timer = null
       drain()
     }, delay)
   }
   let viewers = initial.viewer_count
+  function checkRoom(now) {
+    lastCheck = now
+    if (page.notice() === 'ended') return finish('ended')
+    const info = page.metadata()
+    if (info?.id !== initial.session || info.status !== 2) return finish('changed')
+    viewers = info.viewer_count
+    if (!root.isConnected || !feed.isConnected || !page.visible(feed)) return finish('disconnected')
+  }
   function drain() {
     if (failure) return finish(failure)
     if (!page.onTarget()) return finish('changed')
@@ -499,38 +714,53 @@
     if (!navigator.onLine) return finish('disconnected')
     const now = Date.now()
     if (now - lastCheck >= 2000 || !feed.isConnected) {
-      lastCheck = now
-      if (page.notice() === 'ended') return finish('ended')
-      const info = page.metadata()
-      if (info?.id !== initial.session || info.status !== 2) return finish('changed')
-      viewers = info.viewer_count
-      if (!root.isConnected || !feed.isConnected || !page.visible(feed)) return finish('disconnected')
+      const stopped = checkRoom(now)
+      if (stopped) return stopped
     }
-    let delay = Infinity
+    let delay = checkTray(now)
+    if (failure) return finish(failure)
     for (const [row, entry] of pending) {
       // Give delayed labels, image decoding and split gift counts a short
       // bounded grace period. Plain chat and entry latency stay unchanged.
       if (now >= entry.ready && now - entry.at < 260 && row.isConnected && !row.matches(banner) &&
           (row.matches(giftRow) || row.querySelector(giftLabel) ||
            [...row.querySelectorAll(image)].some(el => !el.closest(decoration)))) {
+        // An animated gift may leave before its count settles. Only keep a
+        // complete gift seen while visible, never read a detached subtree.
+        if (!entry.gift && !initialSlots.has(entry.id) &&
+            (row.matches(giftRow) || row.querySelector(giftLabel + ',' + notice + ',' + inlineGiftIcon + ' + span + span'))) {
+          read(row, entry, true)
+        }
         entry.ready = entry.at + 260
       }
       if (now < entry.ready && now - entry.at < 2000) {
         delay = Math.min(delay, entry.ready - now)
         continue
       }
-      const done = read(row, entry)
+      const done = entry.gift && !row.isConnected
+        ? emit(row, entry, entry.gift)
+        : read(row, entry)
       if (failure) return finish(failure)
       if (done || !row.isConnected || now - entry.at >= 2000) {
-        if (!done) metrics.unmatched_rows++
+        if (!done) {
+          metrics.unmatched_rows++
+          if (entry.marked) metrics.unmatched_gift_rows++
+        }
         pending.delete(row)
       }
     }
     if (delay < Infinity) scheduleRead(delay)
   }
   globalThis.takeLiveEvents = () => {
+    const previousCheck = lastCheck
     const stopped = drain()
     if (stopped) return stopped
+    // A transient notice can outlive its DOM row. Before handing it to Rust
+    // recheck this batch's session, even inside the regular two-second window.
+    if (previousCheck === lastCheck && queue.some(([, event]) => event.kind === 'gift')) {
+      const changed = checkRoom(Date.now())
+      if (changed) return changed
+    }
     // Media can finish after a later text-only row. Preserve observation
     // order within the poll without blocking a new arrival on a slow image.
     const events = queue.sort((a,b) => a[0] - b[0]).map(entry => entry[1])
@@ -540,6 +770,7 @@
     const stats = {
       ...metrics,
       viewer_count:viewers,
+      gift_tray_present:!!surface,
       visible_rows:[...feed.querySelectorAll(item)].filter(page.visible).length,
       input_present:!!root.querySelector('#chatInput,[data-e2e="live-chatting"],[contenteditable=true],textarea')
     }

@@ -155,11 +155,22 @@ impl Feedback {
         }
     }
 }
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SpeechMotion {
+    #[default]
+    Auto,
+    Repeat,
+    Sequence,
+}
+
 pub struct Batch {
+    speech_motion: SpeechMotion,
     id: String,
     ids: Vec<String>,
     welcomed: Vec<String>,
     pub input: String,
+    pub(super) image: Option<String>,
     allowed: Vec<String>,
     feedback: Feedback,
     can_walk: bool,
@@ -235,9 +246,12 @@ pub(super) struct Proposal {
 
 #[derive(Default)]
 pub(super) struct Stage {
+    pub speech_motion: SpeechMotion,
     pub position: Option<[u8; 2]>,
     pub primary: Option<&'static str>,
     pub recent: Vec<Value>,
+    pub snapshot: Option<super::vision::Snapshot>,
+    pub observation: Option<Value>,
     pub join_gesture: Option<String>,
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -279,6 +293,7 @@ impl Batch {
         })
         .to_string();
         Self {
+            image: None,
             id,
             ids: vec!["join-1".into(), "chat-1".into()],
             welcomed: Vec::new(),
@@ -286,6 +301,7 @@ impl Batch {
             feedback: Feedback::initial(true),
             can_walk: false,
             primary: None,
+            speech_motion: SpeechMotion::default(),
             join_gesture: None,
             input,
         }
@@ -308,10 +324,13 @@ impl Batch {
         let ids = events.iter().map(|e| e.id.clone()).collect();
         let input = json!({
             "batch_id":id,"mode":"live_preview","role":role,
-            "trigger":if events.is_empty() { "timer" } else { "interaction" },
+            "trigger":if !events.is_empty() { "interaction" } else if stage.observation.is_some() { "vision" } else { "timer" },
+            "snapshot":stage.snapshot,
+            "observation":stage.observation,
             "events":events,
             "output":{"obs":obs,"voice":feedback.speak,"bubble":feedback.bubble,"animate":feedback.animate,"walk":position.is_some()},
             "primary_kind":stage.primary,
+            "speech_motion":stage.speech_motion,
             "join_gesture":stage.join_gesture,
             "walk_after":walk_after(stage.primary,position.is_some()),
             "current_position_percent":position,
@@ -322,6 +341,7 @@ impl Batch {
         })
         .to_string();
         Self {
+            image: None,
             id,
             ids,
             welcomed: events
@@ -334,6 +354,7 @@ impl Batch {
             feedback,
             can_walk: position.is_some(),
             primary: stage.primary,
+            speech_motion: stage.speech_motion,
             join_gesture: stage.join_gesture,
         }
     }
@@ -416,6 +437,15 @@ impl Batch {
                 true
             });
         }
+        // Compatible endpoints may ignore maxItems. Never discard the audio
+        // or choose a different gesture when the user requested one loop.
+        if self.speech_motion == SpeechMotion::Repeat {
+            for item in &mut actions {
+                if matches!(item.action, Action::Speak { .. }) {
+                    item.motions.truncate(1);
+                }
+            }
+        }
         if let Some([x, y]) = d.walk_target {
             if !self.walk_after() || x > 100 || y > 100 {
                 return Err(Failure::InvalidOutput);
@@ -459,7 +489,12 @@ impl Batch {
             let max_motions = 4
                 - usize::from(matches!(self.primary, Some("speak" | "bubble")))
                 - usize::from(self.walk_after());
-            fields["motions"] = json!({"type":"array","minItems":usize::from(self.primary == Some("animate")),"maxItems":max_motions,"items":{"type":"string","enum":self.allowed}});
+            let (min, max) = match (self.primary, self.speech_motion) {
+                (Some("speak"), SpeechMotion::Repeat) => (1, 1),
+                (Some("speak"), SpeechMotion::Sequence) => (2.min(self.allowed.len()), max_motions),
+                _ => (usize::from(self.primary == Some("animate")), max_motions),
+            };
+            fields["motions"] = json!({"type":"array","minItems":min,"maxItems":max,"items":{"type":"string","enum":self.allowed}});
             required.push("motions");
         }
         if kinds.contains(&"walk") {
@@ -651,6 +686,52 @@ mod tests {
     }
 
     #[test]
+    fn speech_motion_modes_are_limited_to_enabled_speech_gestures() {
+        let pets = tempfile::tempdir().unwrap();
+        let library = super::super::pets::Library::open(pets.path());
+        let batch = |mode, animate| {
+            Batch::live(
+                &Session::default(),
+                "",
+                &[],
+                library.actions(),
+                true,
+                Feedback {
+                    animate,
+                    ..Feedback::initial(true)
+                },
+                Stage {
+                    primary: Some("speak"),
+                    speech_motion: mode,
+                    ..Stage::default()
+                },
+            )
+        };
+        for (mode, label, min, max) in [
+            (SpeechMotion::Auto, "auto", 0, 3),
+            (SpeechMotion::Repeat, "repeat", 1, 1),
+            (SpeechMotion::Sequence, "sequence", 2, 3),
+        ] {
+            let b = batch(mode, true);
+            let input: Value = serde_json::from_str(&b.input).unwrap();
+            assert_eq!(input["speech_motion"], label);
+            let schema = b.schema();
+            let motions = &schema["properties"]["actions"]["items"]["properties"]["motions"];
+            assert_eq!(motions["minItems"], min);
+            assert_eq!(motions["maxItems"], max);
+            let msg = json!({"batch_id":b.id,"event_ids":[],"cancel_pending":[],
+                "actions":[{"kind":"speak","text":"模拟播报","motions":["wave","happy"]}]});
+            let result = b.validate(&msg.to_string()).unwrap();
+            assert_eq!(result[0].motions.len(), max.min(2));
+            assert_eq!(result[0].motions[0], "wave");
+            let disabled = batch(mode, false).schema();
+            assert!(disabled["properties"]["actions"]["items"]["properties"]
+                .get("motions")
+                .is_none());
+        }
+    }
+
+    #[test]
     fn timer_allows_an_unprompted_gesture_and_walk_but_never_invented_ids() {
         let b = Batch::live(
             &Session::default(),
@@ -672,6 +753,7 @@ mod tests {
         );
         let input: Value = serde_json::from_str(&b.input).unwrap();
         assert_eq!(input["trigger"], "timer");
+        assert_eq!(input["snapshot"], Value::Null);
         assert_eq!(input["events"], json!([]));
         let schema = b.schema();
         assert_eq!(schema["properties"]["event_ids"]["maxItems"], 0);

@@ -110,6 +110,19 @@ pub(super) struct Output {
 }
 
 impl Output {
+    pub(super) fn speech_position(&self, _job: Option<&str>) -> Option<Duration> {
+        #[cfg(any(unix, test))]
+        if self.state == Playback::Playing {
+            let _clip = self.clip.as_ref()?;
+            #[cfg(unix)]
+            if let Some(shared) = &_clip.shared {
+                return shared.position(_job);
+            }
+            return Some(Duration::ZERO);
+        }
+        None
+    }
+
     pub(super) fn preparing(&self) -> bool {
         self.state == Playback::Preparing
     }
@@ -363,9 +376,15 @@ enum Receipt {
     Failed,
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn frame(feed: &super::Feed, client: &str) -> Option<Value> {
+    frame_for(feed, client, None)
+}
+
+#[cfg(unix)]
+fn frame_for(feed: &super::Feed, client: &str, job: Option<&str>) -> Option<Value> {
     if feed.output.manual_live() {
+        feed.output.speech_position(job)?;
         return feed.output.manual_frame(client);
     }
     let active = feed.active.as_ref()?;
@@ -380,26 +399,24 @@ fn frame(feed: &super::Feed, client: &str) -> Option<Value> {
     let output = &feed.output;
     let mut public = serde_json::to_value(&row.action).ok()?;
     public["id"] = json!(output.frame);
-    let elapsed = started.elapsed();
+    let speech = matches!(row.action, Action::Speak { .. });
+    let elapsed = if speech {
+        // No visual fallback for a failed, silent, or cancelled spoken
+        // cue. A standalone bubble still follows its own display clock.
+        output.speech_position(job)?
+    } else {
+        started.elapsed()
+    };
     public["elapsed_ms"] = json!(elapsed.as_millis());
-    let step = row.motion_at(elapsed).filter(|_| active.feedback.animate);
+    let step = row
+        .playback_motion(elapsed, speech)
+        .filter(|_| active.feedback.animate);
     if let Some((index, motion, offset)) = step {
         public["gesture"] = json!(motion);
         public["gesture_index"] = json!(index);
         public["gesture_elapsed_ms"] = json!(offset);
     }
-    if matches!(&row.action, Action::Speak { .. }) {
-        if matches!(
-            output.state,
-            Playback::Offline | Playback::Ended | Playback::Unknown | Playback::Cancelled
-        ) {
-            // A short line can finish before its companion gesture. Keep
-            // the same clock without bringing back the voice or its caption.
-            let (index, motion, offset) = step?;
-            return Some(json!({"type":"animate","id":output.frame,"gesture":motion,
-                "gesture_index":index,"gesture_elapsed_ms":offset,
-                "elapsed_ms":offset,"action":motion}));
-        }
+    if speech {
         public["caption"] = json!(active.feedback.bubble);
         public["motion"] = json!(active.feedback.animate);
         if !active.feedback.bubble {
@@ -515,6 +532,7 @@ pub(super) mod tests {
             vec!["wave".into(), "happy".into()],
             &s.pets,
             1,
+            None,
         );
         let first = frame(&s.assistant, "test").unwrap();
         assert_eq!(first["gesture"], "wave");
@@ -531,6 +549,73 @@ pub(super) mod tests {
             .unwrap()
             .get("gesture")
             .is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_or_cancelled_speech_never_displays_a_caption_or_gesture() -> anyhow::Result<()>
+    {
+        let (app, _temp) = fixture()?;
+        let mut guard = app.models.inner.lock().unwrap();
+        let s = &mut *guard;
+        s.assistant.output.encoder_ready("test");
+        for state in [Playback::Busy, Playback::Failed, Playback::Cancelled] {
+            s.assistant.publish_cue(
+                Action::Speak {
+                    text: "模拟".into(),
+                },
+                vec!["wave".into()],
+                &s.pets,
+                1,
+                Some(Prepared::Quiet(state)),
+            );
+            assert!(frame(&s.assistant, "test").is_none());
+            assert!(s.assistant.rows.is_empty());
+            let panel = app.models.assistant_view(s);
+            assert!(panel["active"]["display"].is_null());
+            assert_eq!(panel["rows"], json!([]));
+        }
+        let generation = s
+            .assistant
+            .output
+            .source
+            .as_ref()
+            .unwrap()
+            .generation
+            .clone();
+        s.assistant.publish_cue(
+            Action::Speak {
+                text: "模拟".into(),
+            },
+            vec!["wave".into()],
+            &s.pets,
+            1,
+            Some(Prepared::Wav {
+                generation,
+                bytes: Bytes::from_static(b"fake"),
+            }),
+        );
+        let key = s.assistant.output.frame.clone();
+        assert!(s.assistant.output.take("test", &key).is_some());
+        assert!(frame(&s.assistant, "test").is_none());
+        s.assistant.output.stop();
+        s.assistant.output.report("test", &key, Receipt::Started);
+        assert!(s.assistant.rows.is_empty());
+        assert!(frame(&s.assistant, "test").is_none());
+        s.assistant.publish_cue(
+            Action::Bubble {
+                text: "独立气泡".into(),
+            },
+            vec!["happy".into()],
+            &s.pets,
+            2,
+            None,
+        );
+        let shown = frame(&s.assistant, "test").unwrap();
+        assert_eq!(shown["type"], "bubble");
+        assert_eq!(shown["gesture"], "happy");
+        assert_eq!(s.assistant.rows.len(), 1);
         Ok(())
     }
 
@@ -557,10 +642,13 @@ import sys, json, wave, math, struct
 print('{"loaded":true}',flush=True)
 for line in sys.stdin:
     j=json.loads(line)
-    assert j["text"] in ("模拟播报。", "欢迎来直播间呀！", "欢迎小雨！", "欢迎小雨、小林！") and j["speed"] in (1.25, 0.9)
+    assert j["text"] in ("模拟播报。", "模拟长句。", "欢迎来直播间呀！", "欢迎小雨！", "欢迎小雨、小林！") and j["speed"] in (1.25, 0.9)
     with wave.open(j["out"],"wb") as f:
         f.setparams((1,2,16000,0,"NONE","NONE"))
-        f.writeframes(b"".join(struct.pack("<h",int(6000 * math.sin(i*(0.2 if j["speed"]==1.25 else 0.1)))) for i in range(16000)))
+        long_line = j["text"] == "模拟长句。"
+        if long_line:
+            f.writeframes(bytes(2 * 6400))
+        f.writeframes(b"".join(struct.pack("<h",int(6000 * math.sin(i*(0.2 if j["speed"]==1.25 else 0.1)))) for i in range(51200 if long_line else 16000)))
     print('{"ok":true}',flush=True)
 "#;
         let engine = Engine::fixture(vec![
@@ -642,6 +730,39 @@ for line in sys.stdin:
             s.assistant.publish(text, &s.pets, 1);
             s.assistant.output.present(prepared);
         }
+        assert!(check().is_none(), "offered audio is still invisible");
+        let frame = app
+            .models
+            .inner
+            .lock()
+            .unwrap()
+            .assistant
+            .output
+            .frame
+            .clone();
+        let get = || {
+            app.models
+                .inner
+                .lock()
+                .unwrap()
+                .assistant
+                .output
+                .take(&client, &frame)
+        };
+        let bytes = get().unwrap();
+        assert!(bytes.starts_with(b"RIFF") && bytes.len() > 8000);
+        assert!(get().is_none());
+        assert!(check().is_none(), "taking a WAV is not a write receipt");
+        let report = |event| {
+            app.models
+                .inner
+                .lock()
+                .unwrap()
+                .assistant
+                .output
+                .report(&client, &frame, event)
+        };
+        report(Receipt::Started);
         let visible = json!({"display":check()});
         assert_eq!(visible["display"]["audio"], true);
         for needle in [
@@ -655,28 +776,7 @@ for line in sys.stdin:
         ] {
             assert!(!visible.to_string().contains(needle));
         }
-        let frame = visible["display"]["id"].as_str().unwrap().to_owned();
-        let get = || {
-            app.models
-                .inner
-                .lock()
-                .unwrap()
-                .assistant
-                .output
-                .take(&client, &frame)
-        };
-        let bytes = get().unwrap();
-        assert!(bytes.starts_with(b"RIFF") && bytes.len() > 8000);
-        assert!(get().is_none());
-        for event in [Receipt::Started, Receipt::Ended] {
-            app.models
-                .inner
-                .lock()
-                .unwrap()
-                .assistant
-                .output
-                .report(&client, &frame, event);
-        }
+        report(Receipt::Ended);
         assert!(check().is_none());
         assert!(app.db.lock().unwrap().history.is_empty());
         assert_eq!(std::fs::read_dir(&app.paths.outputs)?.count(), 0);
@@ -828,6 +928,14 @@ for line in sys.stdin:
                 generation: out.source.as_ref().unwrap().generation.clone(),
                 bytes: Bytes::from_static(b"agent voice"),
             }));
+        }
+        assert!(cue().is_none());
+        {
+            let mut state = app.models.inner.lock().unwrap();
+            let out = &mut state.assistant.output;
+            let key = out.frame.clone();
+            assert!(out.take("stream", &key).is_some());
+            out.report("stream", &key, Receipt::Started);
         }
         let before = cue().unwrap();
         assert_eq!(before["audio"], true);
@@ -1109,8 +1217,7 @@ for line in sys.stdin:
                     Action::Speak { .. } => vec!["wave".into(), "happy".into()],
                     _ => vec![],
                 };
-                s.assistant.publish_cue(action, gestures, &s.pets, 1);
-                s.assistant.output.present(clip);
+                s.assistant.publish_cue(action, gestures, &s.pets, 1, clip);
             };
             // A real join uses the separate pose channel while the model
             // is pending. No AI reply is involved in these first frames.

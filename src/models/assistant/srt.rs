@@ -13,6 +13,10 @@ use std::{
     env,
     net::{IpAddr, SocketAddr, UdpSocket},
     path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -27,7 +31,61 @@ const LATENCY: Duration = Duration::from_millis(200);
 const TS: usize = 188;
 const PAYLOAD: usize = TS * 7;
 const CLIENTS: usize = 2;
-type Packet = (Instant, Bytes);
+#[derive(Clone)]
+struct Packet {
+    time: Instant,
+    data: Bytes,
+    // Packet offset and first sample of the next AAC payload.
+    audio: Option<(usize, u64)>,
+}
+
+// The local MPEG-TS mux uses PID 0x101 for 48 kHz AAC. Only a subsequent
+// audio PES proves that all bytes of the preceding payload have gone out.
+// Follow PTS even while no one is connected. One payload may contain several
+// access units, especially during silence.
+#[derive(Default)]
+struct AudioTimeline {
+    previous: Option<u64>,
+    ticks: u64,
+}
+
+impl AudioTimeline {
+    fn observe(&mut self, packet: &[u8; TS]) -> Option<u64> {
+        if packet[0] != 0x47 || packet[1] & 0xdf != 0x41 || packet[2] != 1 || packet[3] & 0x10 == 0
+        {
+            return None;
+        }
+        let extra = if packet[3] & 0x20 == 0 {
+            0
+        } else {
+            usize::from(packet[4]) + 1
+        };
+        let pes = packet.get(4 + extra..)?;
+        if pes.len() < 14 || pes[..4] != [0, 0, 1, 0xc0] || pes[7] & 0x80 == 0 || pes[8] < 5 {
+            return None;
+        }
+        let b = &pes[9..14];
+        if b[0] & b[2] & b[4] & 1 == 0 {
+            return None;
+        }
+        let pts = (u64::from(b[0] & 14) << 29)
+            | (u64::from(b[1]) << 22)
+            | (u64::from(b[2] >> 1) << 15)
+            | (u64::from(b[3]) << 7)
+            | u64::from(b[4] >> 1);
+        if let Some(last) = self.previous {
+            let step = pts.wrapping_sub(last) & ((1u64 << 33) - 1);
+            // Never let a backwards or malformed stamp open a future cue.
+            if step > 90_000 * 5 {
+                return None;
+            }
+            self.ticks += step;
+        }
+        self.previous = Some(pts);
+        // 90 kHz PTS to 48 kHz input samples, excluding AAC's priming frame.
+        Some((self.ticks * 8 / 15).saturating_sub(1024))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Endpoint {
@@ -205,13 +263,35 @@ impl Relay {
                 let _ = forward(pipe, &sender).await;
             }
         });
-        Some(Input { tx, task })
+        Some(Input {
+            tx,
+            task,
+            sent: Arc::default(),
+        })
     }
 }
 
 pub(super) struct Input {
+    sent: Arc<AtomicU64>,
     tx: broadcast::Sender<Packet>,
     task: tokio::task::JoinHandle<()>,
+}
+
+pub(super) struct Delivery(Arc<AtomicU64>);
+
+impl Delivery {
+    pub(super) fn covers(&self, first: u64) -> bool {
+        self.0.load(Ordering::Acquire) > first
+    }
+}
+
+impl Input {
+    pub(super) fn delivery(&self) -> Option<Delivery> {
+        // Freeze the route for this utterance. Losing a caller cannot
+        // suddenly qualify a queued line for the HLS-only fallback.
+        (self.tx.receiver_count() > 0 && !self.task.is_finished())
+            .then(|| Delivery(self.sent.clone()))
+    }
 }
 
 impl Drop for Input {
@@ -220,7 +300,12 @@ impl Drop for Input {
     }
 }
 
-fn route(app: &App, name: &str) -> Result<broadcast::Sender<Packet>, ServerRejectReason> {
+struct Route {
+    packets: broadcast::Sender<Packet>,
+    sent: Arc<AtomicU64>,
+}
+
+fn route(app: &App, name: &str) -> Result<Route, ServerRejectReason> {
     let state = app
         .models
         .inner
@@ -236,7 +321,10 @@ fn route(app: &App, name: &str) -> Result<broadcast::Sender<Packet>, ServerRejec
     if input.tx.receiver_count() >= CLIENTS {
         return Err(ServerRejectReason::Overload);
     }
-    Ok(input.tx.clone())
+    Ok(Route {
+        packets: input.tx.clone(),
+        sent: input.sent.clone(),
+    })
 }
 
 // Unix streams may split a TS packet at any byte. Send complete packets
@@ -247,6 +335,7 @@ async fn forward(
 ) -> std::io::Result<()> {
     let mut buf = vec![0u8; PAYLOAD * 16];
     let mut tail = 0;
+    let mut timeline = AudioTimeline::default();
     loop {
         let n = pipe.read(&mut buf[tail..]).await?;
         if n == 0 {
@@ -255,10 +344,20 @@ async fn forward(
         let total = tail + n;
         tail = total % TS;
         let ready = total - tail;
-        if tx.receiver_count() > 0 {
-            let now = Instant::now();
-            for data in buf[..ready].chunks(PAYLOAD) {
-                let _ = tx.send((now, Bytes::copy_from_slice(data)));
+        let now = Instant::now();
+        for data in buf[..ready].chunks(PAYLOAD) {
+            let mut audio = None;
+            for (index, ts) in data.as_chunks::<TS>().0.iter().enumerate() {
+                if let Some(end) = timeline.observe(ts) {
+                    audio = Some((index * TS, end));
+                }
+            }
+            if tx.receiver_count() > 0 {
+                let _ = tx.send(Packet {
+                    time: now,
+                    data: Bytes::copy_from_slice(data),
+                    audio,
+                });
             }
         }
         buf.copy_within(ready..total, 0);
@@ -290,7 +389,7 @@ async fn listen(addr: SocketAddr, app: &App, status: &watch::Sender<State>) {
                         Ok(tx) => {
                             if let Ok(Ok(socket)) = timeout(Duration::from_secs(2), req.accept(None)).await {
                                 // Never send a backlog on reconnect.
-                                peers.spawn(send_live(socket, tx.subscribe()));
+                                peers.spawn(send_live(socket, tx.packets.subscribe(), tx.sent));
                             }
                         }
                     }
@@ -343,12 +442,16 @@ impl JoinPoint {
     }
 }
 
-async fn send_live(mut socket: SrtSocket, mut rx: broadcast::Receiver<Packet>) {
+async fn send_live(
+    mut socket: SrtSocket,
+    mut rx: broadcast::Receiver<Packet>,
+    sent: Arc<AtomicU64>,
+) {
     let mut join = JoinPoint::default();
     loop {
         // Only an outgoing feed is supported. An overrun drops this
         // subscriber without slowing down the encoder or other subscribers.
-        let Ok((time, data)) = (tokio::select! {
+        let Ok(Packet { time, data, audio }) = (tokio::select! {
             _ = socket.next() => return,
             packet = rx.recv() => packet,
         }) else {
@@ -370,12 +473,65 @@ async fn send_live(mut socket: SrtSocket, mut rx: broadcast::Receiver<Packet>) {
         if !matches!(timeout(remaining, write).await, Ok(Ok(()))) {
             return;
         }
+        // Joining a stream skips everything before the first keyframe.
+        // A queued or failed write must never be reported as a push.
+        if let Some((_, end)) = audio.filter(|(at, _)| *at >= offset) {
+            sent.fetch_max(end, Ordering::Release);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aac_send_clock_handles_priming_wrap_and_empty_packets() {
+        let audio = |pts: u64| {
+            let mut p = [0; TS];
+            p[..15].copy_from_slice(&[
+                0x47, 0x41, 1, 0x30, 1, 0, 0, 0, 1, 0xc0, 0, 0, 0x80, 0x80, 5,
+            ]);
+            p[15..20].copy_from_slice(&[
+                0x21 | ((pts >> 29) as u8 & 14),
+                (pts >> 22) as u8,
+                ((pts >> 14) as u8 & 0xfe) | 1,
+                (pts >> 7) as u8,
+                (pts as u8) << 1 | 1,
+            ]);
+            p
+        };
+        let mut clock = AudioTimeline::default();
+        assert_eq!(clock.observe(&audio((1u64 << 33) - 1920)), Some(0));
+        assert_eq!(clock.observe(&audio(0)), Some(0));
+        assert_eq!(clock.observe(&[0; TS]), None);
+        let mut video = audio(1920);
+        video[2] = 0;
+        assert_eq!(clock.observe(&video), None);
+        let mut invalid = audio(1920);
+        invalid[4] = 255;
+        assert_eq!(clock.observe(&invalid), None);
+        assert_eq!(clock.observe(&audio(1920)), Some(1024));
+        assert_eq!(clock.observe(&audio(0)), None);
+        assert_eq!(clock.observe(&audio(1920 * 5)), Some(5120));
+    }
+
+    #[tokio::test]
+    async fn disconnect_cannot_acknowledge_an_unsent_line() {
+        let (tx, rx) = broadcast::channel(4);
+        let input = Input {
+            sent: Arc::default(),
+            tx,
+            task: tokio::spawn(std::future::pending()),
+        };
+        let delivery = input.delivery().unwrap();
+        input.sent.store(1200, Ordering::Release);
+        assert!(delivery.covers(1199));
+        assert!(!delivery.covers(1200));
+        drop(rx);
+        assert!(input.delivery().is_none());
+        assert!(!delivery.covers(1200));
+    }
 
     #[test]
     fn endpoint_is_private_and_never_widens_a_loopback_server() {
@@ -455,7 +611,7 @@ mod tests {
         let (result, ()) = tokio::join!(forward(dst, &tx), write);
         result.unwrap();
         let mut received = Vec::new();
-        while let Ok((_, chunk)) = rx.try_recv() {
+        while let Ok(Packet { data: chunk, .. }) = rx.try_recv() {
             assert!(chunk.len() <= PAYLOAD && chunk.len().is_multiple_of(TS));
             received.extend_from_slice(&chunk);
         }

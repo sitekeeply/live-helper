@@ -2,7 +2,7 @@
 //! live run IDs, model sessions or audience events here.
 use super::{
     bad, conflict,
-    decision::{Feedback, FeedbackWeights},
+    decision::{Feedback, FeedbackWeights, SpeechMotion},
     id, internal, App, R,
 };
 use axum::{extract::State, Json};
@@ -30,13 +30,16 @@ impl Target {
             && saved
                 .connections
                 .get(&self.provider)
-                .is_some_and(|profile| {
-                    profile.model == self.model
-                        && profile
-                            .sessions
-                            .get(&self.model)
-                            .is_some_and(|v| v.turns > 0)
-                })
+                .is_some_and(|p| p.model == self.model)
+            && self.tested(saved)
+    }
+    pub(super) fn tested(&self, saved: &super::storage::Saved) -> bool {
+        !saved.blocked
+            && saved
+                .connections
+                .get(&self.provider)
+                .and_then(|profile| profile.sessions.get(&self.model))
+                .is_some_and(|v| v.turns > 0)
     }
 }
 
@@ -66,6 +69,10 @@ struct Settings {
     room_check_seconds: u64,
     auto_collect: bool,
     auto_assistant: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vision: Option<super::vision::Config>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vision_target: Option<Target>,
     // Only the stopped broadcast is held. Neither field leaves the server.
     #[serde(skip_serializing_if = "Option::is_none")]
     collect_hold: Option<String>,
@@ -76,6 +83,7 @@ struct Settings {
     obs: bool,
     feedback: Feedback,
     feedback_weights: FeedbackWeights,
+    speech_motion: SpeechMotion,
     instant_join: bool,
     pet_prompt: Option<String>,
     key_preview: bool,
@@ -96,6 +104,8 @@ impl Default for Settings {
             room_check_seconds: crate::collection::DEFAULT_SECONDS,
             auto_collect: false,
             auto_assistant: None,
+            vision: None,
+            vision_target: None,
             collect_hold: None,
             assistant_hold: None,
             role: None,
@@ -103,6 +113,7 @@ impl Default for Settings {
             obs: false,
             feedback: Feedback::initial(true),
             feedback_weights: FeedbackWeights::default(),
+            speech_motion: SpeechMotion::default(),
             instant_join: true,
             pet_prompt: None,
             key_preview: false,
@@ -117,6 +128,22 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    fn grants_valid(&self, saved: &super::storage::Saved) -> bool {
+        let (Some(main), Some(cfg)) = (&self.vision_target, &self.vision) else {
+            return false;
+        };
+        main.matches(saved)
+            && match &cfg.observer {
+                Some(dst) => super::vision::supported(&dst.provider) && dst.tested(saved),
+                None => super::vision::supported(&main.provider),
+            }
+    }
+    fn disable_vision(&mut self) {
+        if let Some(v) = self.vision.as_mut() {
+            v.enabled = false;
+        }
+        self.vision_target = None;
+    }
     fn schedule(&self) -> crate::collection::Schedule {
         crate::collection::Schedule {
             enabled: self.room_check_enabled,
@@ -132,6 +159,12 @@ impl Settings {
         }
         if self.room_id.is_empty() && (self.auto_collect || self.auto_assistant.is_some()) {
             return Err(bad("自动启动前请先设置房间号"));
+        }
+        if let Some(config) = &self.vision {
+            config.validate()?;
+            if config.enabled && (self.room_id.is_empty() || self.vision_target.is_none()) {
+                return Err(bad("开启视觉感知前请确认房间和模型"));
+            }
         }
         if !self.feedback_weights.valid() {
             return Err(bad("反馈权重须为 0 至 100 的整数"));
@@ -232,8 +265,24 @@ impl Preferences {
     pub(super) fn feedback(&self) -> Feedback {
         self.settings.feedback
     }
+    pub(super) fn vision(&self, saved: &super::storage::Saved) -> Option<&super::vision::Config> {
+        if self.blocked || !self.settings.grants_valid(saved) {
+            return None;
+        }
+        self.settings.vision.as_ref().filter(|v| v.enabled)
+    }
+    #[cfg(all(test, unix))]
+    pub(super) fn fixture_vision_room(&mut self, room: &str) {
+        self.settings.room_id = room.to_owned();
+    }
+    pub(super) fn vision_room(&self, room: &str) -> bool {
+        !room.is_empty() && room == self.settings.room_id
+    }
     pub(super) fn feedback_weights(&self) -> FeedbackWeights {
         self.settings.feedback_weights
+    }
+    pub(super) fn speech_motion(&self) -> SpeechMotion {
+        self.settings.speech_motion
     }
     pub(super) fn instant_join(&self) -> bool {
         self.settings.instant_join
@@ -262,6 +311,7 @@ impl Preferences {
         if let Some(fields) = settings.as_object_mut() {
             fields.remove("collect_hold");
             fields.remove("assistant_hold");
+            fields.remove("vision_target");
         }
         Ok(Json(json!({"revision":self.revision,"settings":settings,
             "room_monitor_available":crate::collection::monitoring_available(),
@@ -287,15 +337,22 @@ impl Preferences {
     // Replacing a credential clears test sessions. Neither a different
     // destination nor a newly authorized account inherits a prior grant.
     pub(super) fn check_target(&mut self, saved: &super::storage::Saved) -> R<()> {
-        if self
+        let clear_auto = self
             .settings
             .auto_assistant
             .as_ref()
-            .is_some_and(|a| !a.matches(saved))
-        {
+            .is_some_and(|a| !a.matches(saved));
+        let clear_vision =
+            self.settings.vision_target.is_some() && !self.settings.grants_valid(saved);
+        if clear_auto || clear_vision {
             let mut next = self.settings.clone();
-            next.auto_assistant = None;
-            next.assistant_hold = None;
+            if clear_auto {
+                next.auto_assistant = None;
+                next.assistant_hold = None;
+            }
+            if clear_vision {
+                next.disable_vision();
+            }
             self.save(next)?;
         }
         Ok(())
@@ -384,12 +441,14 @@ pub struct Patch {
     room_check_seconds: Option<u64>,
     auto_collect: Option<bool>,
     auto_assistant: Option<bool>,
+    vision: Option<super::vision::Config>,
     model_revision: Option<String>,
     role: Option<Role>,
     voice_id: Option<String>,
     obs: Option<bool>,
     feedback: Option<Feedback>,
     feedback_weights: Option<FeedbackWeights>,
+    speech_motion: Option<SpeechMotion>,
     instant_join: Option<bool>,
     pet_prompt: Option<String>,
     key_preview: Option<bool>,
@@ -403,7 +462,8 @@ pub struct Patch {
 }
 
 pub(crate) fn restore_room(app: &App) -> R<()> {
-    let s = app.models.inner.lock().map_err(|_| internal())?;
+    let mut s = app.models.inner.lock().map_err(|_| internal())?;
+    s.sync_vision();
     let cfg = &s.preferences.settings;
     app.collector.configure_room(&cfg.room_id, cfg.schedule())
 }
@@ -457,7 +517,8 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
         || cmd.room_check_enabled.is_some()
         || cmd.room_check_seconds.is_some()
         || cmd.auto_collect.is_some();
-    if cmd.auto_assistant != Some(true) && cmd.model_revision.is_some() {
+    let enabling_vision = cmd.vision.as_ref().is_some_and(|v| v.enabled);
+    if cmd.auto_assistant != Some(true) && !enabling_vision && cmd.model_revision.is_some() {
         return Err(bad("请核对自动启动的模型配置"));
     }
     if (cmd.auto_collect == Some(true) || cmd.auto_assistant == Some(true))
@@ -468,6 +529,7 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
     let mut next = s.preferences.settings.clone();
     if let Some(room) = cmd.room_id {
         if room != next.room_id {
+            next.disable_vision();
             next.auto_collect = false;
             next.auto_assistant = None;
             next.collect_hold = None;
@@ -509,6 +571,41 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
             None
         };
     }
+    if let Some(vision) = cmd.vision {
+        vision.validate()?;
+        if vision.enabled {
+            if changes_room || cmd.model_revision.as_deref() != Some(&s.revision) {
+                return Err(conflict());
+            }
+            if next.room_id.is_empty() {
+                return Err(bad("请先在房间设置中填写房间号"));
+            }
+            let provider = s.saved.selected.as_ref().ok_or_else(conflict)?;
+            if let Some(dst) = &vision.observer {
+                app.models.observer_request(&s, dst)?;
+            } else if !super::vision::supported(provider) {
+                return Err(bad("当前模型接入暂不支持视觉感知"));
+            }
+            let hint = app.models.assistant_hint(&s);
+            if !hint.is_empty() {
+                return Err(bad(hint));
+            }
+            let model = s
+                .saved
+                .connections
+                .get(provider)
+                .ok_or_else(conflict)?
+                .model
+                .clone();
+            next.vision_target = Some(Target {
+                provider: provider.clone(),
+                model,
+            });
+        } else {
+            next.vision_target = None;
+        }
+        next.vision = Some(vision);
+    }
     if let Some(role) = cmd.role {
         next.role = Some(role)
     }
@@ -523,6 +620,9 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
     }
     if let Some(weights) = cmd.feedback_weights {
         next.feedback_weights = weights
+    }
+    if let Some(mode) = cmd.speech_motion {
+        next.speech_motion = mode;
     }
     if let Some(enabled) = cmd.instant_join {
         next.instant_join = enabled;
@@ -561,6 +661,7 @@ pub async fn update(State(app): State<App>, Json(cmd): Json<Patch>) -> R<Json<Va
         }
     }
     s.preferences.save(next)?;
+    s.sync_vision();
     if !s.preferences.instant_join() {
         s.assistant.cancel_greeting();
     }

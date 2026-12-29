@@ -13,35 +13,46 @@ use tokio::{
 
 pub struct Client {
     bin: PathBuf,
-    state: String,
+    scope: String,
 }
 impl Client {
     pub fn installed(provider: &str, data: &std::path::Path) -> Option<Self> {
-        use sha2::{Digest, Sha256};
         if !cfg!(target_os = "linux")
             || std::env::var("LIVE_HELPER_AGENT_SYSTEMD").as_deref() != Ok("1")
         {
             return None;
         }
+        let client = Self::profile(provider, data)?;
+        (client.bin.is_file() && std::path::Path::new("/usr/bin/systemd-run").is_file())
+            .then_some(client)
+    }
+
+    fn profile(provider: &str, data: &std::path::Path) -> Option<Self> {
+        use sha2::{Digest, Sha256};
         let name = match provider {
             "codex" => "codex",
             "grok-build" => "grok",
             _ => return None,
         };
         let bin = PathBuf::from("/opt/live-helper/agents").join(name);
-        if !bin.is_file() || !std::path::Path::new("/usr/bin/systemd-run").is_file() {
-            return None;
-        }
         let digest = format!("{:x}", Sha256::digest(data.as_os_str().as_encoded_bytes()));
         Some(Self {
             bin,
-            state: format!("live-helper-{name}-{}", &digest[..16]),
+            scope: format!("{name}-{}", &digest[..16]),
         })
     }
 
     pub fn launch(&self, args: &[&str], capture_stderr: bool) -> Result<Pipe> {
         let unit = format!("lh-model-{}.service", uuid::Uuid::new_v4().simple());
-        let home = format!("/var/lib/{}", self.state);
+        Pipe::spawn(self.command(&unit, args), Some(unit), capture_stderr)
+    }
+
+    fn command(&self, unit: &str, args: &[&str]) -> Command {
+        // Each launch keeps its own unit for cancellation. The dynamic user
+        // must instead follow the shared profile: concurrent chat and vision
+        // units would otherwise take ownership of each other's 0700 state.
+        let state = format!("live-helper-{}", self.scope);
+        let home = format!("/var/lib/{state}");
         let mut cmd = Command::new("/usr/bin/systemd-run");
         cmd.env_clear()
             .args([
@@ -88,7 +99,9 @@ impl Client {
                 "UnsetEnvironment=OPENAI_API_KEY XAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY",
             ])
             .arg("-p")
-            .arg(format!("StateDirectory={}", self.state))
+            .arg(format!("User=lh-{}", self.scope))
+            .arg("-p")
+            .arg(format!("StateDirectory={state}"))
             .arg("-p")
             .arg(format!("ExecPaths={}", self.bin.display()))
             .arg(format!("--setenv=HOME={home}"))
@@ -100,7 +113,7 @@ impl Client {
             .arg("--")
             .arg(&self.bin)
             .args(args);
-        Pipe::spawn(cmd, Some(unit), capture_stderr)
+        cmd
     }
 }
 
@@ -259,6 +272,47 @@ pub async fn run(req: &Request, tx: mpsc::Sender<Device>, batch: &super::Batch) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn simultaneous_units_share_only_their_own_profile_identity() {
+        let settings = |provider, data: &str, unit| {
+            let client = Client::profile(provider, std::path::Path::new(data)).unwrap();
+            let cmd = client.command(unit, &[]);
+            let args = cmd
+                .as_std()
+                .get_args()
+                .map(|v| v.to_str().unwrap())
+                .collect::<Vec<_>>();
+            let field = |prefix: &str| {
+                let mut values = args.iter().filter_map(|v| v.strip_prefix(prefix));
+                let value = values.next().unwrap().to_owned();
+                assert!(values.next().is_none());
+                value
+            };
+            assert_eq!(field("--unit="), unit);
+            assert!(args.contains(&"DynamicUser=yes"));
+            assert!(args.contains(&"StateDirectoryMode=0700"));
+            assert!(args.contains(&"PrivateTmp=yes"));
+            let user = field("User=");
+            let state = field("StateDirectory=");
+            assert!(user.len() <= 31);
+            assert_eq!(field("--setenv=HOME="), format!("/var/lib/{state}"));
+            (user, state)
+        };
+        let main = settings("codex", "abc", "main.service");
+        let vision = settings("codex", "abc", "vision.service");
+        assert_eq!(main, vision);
+        // Existing connections must keep the original profile path.
+        assert_eq!(main.1, "live-helper-codex-ba7816bf8f01cfea");
+        assert_eq!(main.0, "lh-codex-ba7816bf8f01cfea");
+        for other in [
+            settings("codex", "other", "other.service"),
+            settings("grok-build", "abc", "grok.service"),
+        ] {
+            assert_ne!(other.0, main.0);
+            assert_ne!(other.1, main.1);
+        }
+    }
+
     #[test]
     fn device_urls_are_provider_bound() {
         let code = uuid::Uuid::new_v4().simple().to_string();

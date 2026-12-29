@@ -82,6 +82,7 @@ pub(super) struct Feed {
     active: Option<Active>,
     output: obs::Output,
     rows: VecDeque<Row>,
+    waiting_for_audio: Option<Row>,
     pub(super) notice: Option<String>,
     sequence: u64,
     displayed: Option<Instant>,
@@ -132,8 +133,20 @@ struct MotionStep {
 }
 
 impl Row {
-    // One absolute clock drives both the gesture chain and the audio track.
-    // Missed frames skip forward instead of replaying earlier gestures.
+    // Only a live audio clip repeats. An ordinary gesture or bubble runs once.
+    fn playback_motion(&self, elapsed: Duration, voiced: bool) -> Option<(usize, &str, u64)> {
+        if !voiced {
+            return self.motion_at(elapsed);
+        }
+        let cycle = self
+            .motions
+            .iter()
+            .map(|step| step.duration_ms)
+            .sum::<u64>();
+        let position = (elapsed.as_millis() as u64).checked_rem(cycle)?;
+        self.motion_at(Duration::from_millis(position))
+    }
+
     fn motion_at(&self, elapsed: Duration) -> Option<(usize, &str, u64)> {
         if self.cancelled {
             return None;
@@ -153,11 +166,24 @@ impl Feed {
     // A welcome can be inserted while a spoken line is playing. The newest
     // log entry must never replace that line's audio or timing information.
     fn cue_row(&self) -> Option<&Row> {
-        self.rows.iter().find(|row| !row.instant_join)
+        self.waiting_for_audio
+            .as_ref()
+            .or_else(|| self.rows.iter().find(|row| !row.instant_join))
     }
     fn cue_row_mut(&mut self) -> Option<&mut Row> {
-        self.rows.iter_mut().find(|row| !row.instant_join)
+        self.waiting_for_audio
+            .as_mut()
+            .or_else(|| self.rows.iter_mut().find(|row| !row.instant_join))
     }
+    #[cfg(unix)]
+    fn confirm_spoken_cue(&mut self) {
+        if let Some(mut row) = self.waiting_for_audio.take() {
+            row.at = chrono::Utc::now().timestamp_millis();
+            self.rows.push_front(row);
+            self.rows.truncate(MAX_ROWS);
+        }
+    }
+
     fn stage(&self, view: View, canvas: Canvas, pet: &str) -> Stage {
         // Only successful public actions from the current pet. No utterances,
         // audience identifiers or manual preview events enter this summary.
@@ -172,10 +198,13 @@ impl Feed {
             })
             .collect();
         Stage {
+            speech_motion: Default::default(),
             position: canvas.relative(self.movement[view].position(canvas)),
             primary: None,
             join_gesture: None,
             recent,
+            snapshot: None,
+            observation: None,
         }
     }
     pub(super) fn running(&self) -> bool {
@@ -215,6 +244,7 @@ impl Feed {
         }
     }
     pub(super) fn stream_changed(&mut self) {
+        self.waiting_for_audio = None;
         self.welcome.cancel();
         self.cancel_greeting();
         self.output.stop();
@@ -297,6 +327,7 @@ impl Feed {
         Ok(())
     }
     fn end(&mut self, notice: Option<String>) {
+        self.waiting_for_audio = None;
         self.welcome = Default::default();
         self.cancel_greeting();
         self.reset_walk();
@@ -333,7 +364,7 @@ impl Feed {
     #[cfg(test)]
     fn publish(&mut self, action: Action, pet: &super::pets::Library, at: i64) -> Duration {
         self.queued = self.queued.saturating_sub(1);
-        self.publish_cue(action, Vec::new(), pet, at)
+        self.publish_cue(action, Vec::new(), pet, at, None)
     }
     fn publish_cue(
         &mut self,
@@ -341,6 +372,7 @@ impl Feed {
         mut gestures: Vec<String>,
         pet: &super::pets::Library,
         at: i64,
+        prepared: Option<obs::Prepared>,
     ) -> Duration {
         let mut labels = Vec::new();
         let mut motions = Vec::new();
@@ -389,7 +421,7 @@ impl Feed {
         let label = (!labels.is_empty()).then(|| labels.join(" → "));
         self.sequence += 1;
         self.displayed = Some(Instant::now());
-        self.rows.push_front(Row {
+        let row = Row {
             order: self.sequence,
             name: self
                 .active
@@ -404,8 +436,19 @@ impl Feed {
             pet_id: pet.selected().into(),
             manual: false,
             instant_join: false,
-        });
-        self.rows.truncate(MAX_ROWS);
+        };
+        // A prepared line owns the display slot for cancellation and
+        // scheduling, but cannot evict a real record or reach the model
+        // history until at least one encoder has actually started it.
+        if prepared.is_some() {
+            self.waiting_for_audio = Some(row);
+            minimum = Duration::ZERO;
+        } else {
+            self.waiting_for_audio = None;
+            self.rows.push_front(row);
+            self.rows.truncate(MAX_ROWS);
+        }
+        self.output.present(prepared);
         minimum
     }
 }
@@ -443,6 +486,7 @@ impl Models {
             // and the current clip without disconnecting the media source.
             let mut output = std::mem::take(&mut s.assistant.output);
             output.reset();
+            s.vision.reset_analysis();
             s.assistant = Feed {
                 output,
                 ..Feed::default()
@@ -500,11 +544,12 @@ impl Models {
                 "last_welcome_ms":feed.welcome.latency_ms(),
                 "timer_in_ms":feed.clock.remaining(Instant::now(),s.pets.timing().interval).as_millis(),
                 "obs":a.obs,"voice_id":a.voice_id,"voice_version":a.voice_version,"feedback":a.feedback,"feedback_version":a.feedback_version,"walk":feed.movement[s.pets.stage_view()].walk.as_ref().map(Walk::snapshot),"skipped":a.skipped,"queued":feed.queued,
-                "display":feed.displayed.map(|start| {
-                    let elapsed = start.elapsed();
-                    let row = feed.cue_row();
-                    let gesture = row.and_then(|r| r.motion_at(elapsed)).map(|(_, id, _)| id);
-                    json!({"order":row.map(|r| r.order),"elapsed_ms":elapsed.as_millis(),"gesture":gesture})
+                "display":feed.displayed.and_then(|start| {
+                    let row = feed.cue_row()?;
+                    let audio = matches!(row.action, Action::Speak { .. });
+                    let elapsed = if audio { feed.output.speech_position(None)? } else { start.elapsed() };
+                    let gesture = row.playback_motion(elapsed, audio).map(|(_, id, _)| id);
+                    Some(json!({"order":row.order,"elapsed_ms":elapsed.as_millis(),"gesture":gesture}))
                 })
             })
         });
@@ -514,7 +559,7 @@ impl Models {
         json!({"revision":s.revision,"provider":provider.map(|p|p.id),"name":provider.map(|p|p.name),
             "model":model,"ready":ready,"hint":hint,"active":active,"notice":feed.notice,"obs":obs::stream_status(s),
             "canvas":s.pets.canvas().unwrap_or_default(),"portrait_canvas":s.pets.canvas_for(View::Portrait),"has_gestures":s.pets.has_gestures(),
-            "interval":s.pets.timing().interval,"gap_ms":s.pets.timing().gap_ms,"pet_revision":s.pets.revision(),"max_events":crate::collection::ASSISTANT_WINDOW,"preferences_revision":s.preferences.revision(),"rows":feed.rows})
+            "interval":s.pets.timing().interval,"gap_ms":s.pets.timing().gap_ms,"pet_revision":s.pets.revision(),"max_events":crate::collection::ASSISTANT_WINDOW,"preferences_revision":s.preferences.revision(),"vision":s.vision.view(),"vision_models":self.observer_choices(s),"rows":feed.rows})
     }
 }
 
@@ -741,6 +786,7 @@ fn activate(app: App, cmd: Start) -> R<Json<Value>> {
             .start(cmd.obs, cmd.voice_id.as_deref(), feedback)?;
         let (hold, stop) = oneshot::channel();
         let token = id();
+        s.vision.reset_analysis();
         s.assistant.clock = TurnClock::default();
         s.assistant.active = Some(Active {
             id: token.clone(),
@@ -792,6 +838,7 @@ pub async fn stop(State(app): State<App>, Json(cmd): Json<Stop>) -> R<Json<Value
         if !s.assistant.owns(&cmd.id) {
             return Err(conflict());
         }
+        s.vision.reset_analysis();
         s.assistant.end(None);
         s.revision = id();
         s.preferences.hold(run, true);
@@ -802,6 +849,63 @@ pub async fn stop(State(app): State<App>, Json(cmd): Json<Stop>) -> R<Json<Value
 async fn infer(req: &Request, batch: &Batch) -> super::Result<Outcome> {
     let (tx, _rx) = mpsc::channel(1);
     req.run(tx, batch).await
+}
+
+// The subscription owns the JoinSet. Stop drops every in-flight observer,
+// including its child process. Never wait for vision on the audio/chat path.
+async fn inspect_frame(
+    app: App,
+    run_id: String,
+    token: String,
+    ticket: super::vision::Ticket,
+    describe: impl AsyncFnOnce(Request, String) -> super::Result<String>,
+) {
+    let image = ticket.image().await;
+    let request = app.collector.with_active(&run_id, |run| {
+        let mut s = app.models.inner.lock().map_err(|_| internal())?;
+        if !s.assistant.owns(&token) || !s.vision.current(&ticket) {
+            return Err(conflict());
+        }
+        if !s.preferences.vision_room(run.target().0)
+            || !run.permits_timer()
+            || !s.vision.accept(&ticket, image.is_some())
+        {
+            s.vision.end_job(&ticket);
+            return Ok(None);
+        }
+        let dst = s.vision.observer().ok_or_else(conflict)?;
+        match app.models.observer_request(&s, dst) {
+            Ok(req) => Ok(Some(req)),
+            Err(_) => {
+                s.vision
+                    .finish_observation(&ticket, &token, Err(Failure::Unconfigured));
+                Ok(None)
+            }
+        }
+    });
+    let (Ok(Some(request)), Some(jpeg)) = (request, image) else {
+        return;
+    };
+    let result = tokio::select! {
+        biased;
+        _ = ticket.disconnected() => None,
+        reply = timeout(Duration::from_secs(28), describe(request, jpeg)) =>
+            Some(reply.unwrap_or(Err(Failure::Timeout))),
+    };
+    let _ = app.collector.with_active(&run_id, |run| {
+        let mut s = app.models.inner.lock().map_err(|_| internal())?;
+        if !s.assistant.owns(&token) || !s.vision.current(&ticket) {
+            return Err(conflict());
+        }
+        if let Some(reply) =
+            result.filter(|_| run.permits_timer() && s.preferences.vision_room(run.target().0))
+        {
+            s.vision.finish_observation(&ticket, &token, reply);
+        } else {
+            s.vision.end_job(&ticket);
+        }
+        Ok(())
+    });
 }
 
 async fn listen(
@@ -815,7 +919,9 @@ async fn listen(
 ) {
     #[cfg(unix)]
     obs::hls::wait_for_output(app, token).await;
+    let mut readers = tokio::task::JoinSet::new();
     loop {
+        while readers.try_join_next().is_some() {}
         // Re-read live preferences while waiting. New interactions wake the
         // listener immediately, even for a ten-minute timer.
         let mut pause = Duration::from_millis(250);
@@ -842,6 +948,7 @@ async fn listen(
             let now = Instant::now();
             let clock = &mut s.assistant.clock;
             if !feedback.any() {
+                s.vision.discard_note();
                 cursor = run.position();
                 clock.advance(now, false);
                 return Ok(None);
@@ -849,10 +956,19 @@ async fn listen(
             let has_new = run.has_interactions(cursor);
             if !has_new && !run.permits_timer() {
                 // Disconnection is not a quiet room. Wait for fresh contact.
+                s.vision.discard_note();
                 clock.advance(now, false);
                 return Ok(None);
             }
-            let delay = clock.delay(now, interval, has_new);
+            let vision_room = s.preferences.vision_room(run.target().0);
+            if !vision_room {
+                s.vision.discard_note();
+            }
+            let note_ready = s.vision.has_note();
+            // An observation may wake an idle assistant, but must never
+            // trigger another screenshot on its own.
+            let timer_due = clock.remaining(now, interval).is_zero();
+            let delay = clock.delay(now, interval, has_new || note_ready);
             if !delay.is_zero() {
                 pause = pause.min(delay);
                 return Ok(None);
@@ -867,6 +983,7 @@ async fn listen(
             let random = uuid::Uuid::new_v4();
             let Some(draw) = weights.draw(feedback, random.as_fields().0, random.as_u128() as u32)
             else {
+                s.vision.discard_note();
                 cursor = run.position();
                 return Ok(None);
             };
@@ -877,6 +994,7 @@ async fn listen(
             let prompt = s.preferences.role_text();
             let (obs, version) = (a.obs, a.feedback_version);
             let mut stage = s.assistant.stage(view, canvas, s.pets.selected());
+            stage.speech_motion = s.preferences.speech_motion();
             feedback.walk = draw.walk;
             s.assistant.turn_visitors = events.iter().map(|e| e.visitor_id).collect();
             stage.join_gesture = s.assistant.greeted_in(after, cursor);
@@ -887,6 +1005,35 @@ async fn listen(
                     draw.primary
                 },
             );
+            let context = s.vision.take_note().map(|(guard, value)| {
+                stage.observation = Some(value);
+                guard
+            });
+            let mut ticket = if vision_room {
+                s.vision.ticket(
+                    token,
+                    events.is_empty() && timer_due,
+                    events.iter().any(|e| e.is_chat()),
+                    events.iter().any(|e| e.is_join() && !e.welcome_queued),
+                )
+            } else {
+                None
+            };
+            if s.vision.observer().is_some() {
+                if let Some(t) = ticket.take() {
+                    s.vision.begin();
+                    readers.spawn(inspect_frame(
+                        app.clone(),
+                        run_id.to_owned(),
+                        token.to_owned(),
+                        t,
+                        super::observer::describe,
+                    ));
+                }
+            }
+            // Report the newly scheduled observer, even before its first
+            // description. Never infer image content from receiver status.
+            stage.snapshot = s.vision.snapshot(vision_room);
             Ok(Some((
                 Batch::live(
                     &req.session,
@@ -898,9 +1045,11 @@ async fn listen(
                     stage,
                 ),
                 version,
+                ticket,
+                context,
             )))
         });
-        let (batch, version) = match window {
+        let (mut batch, version, ticket, context) = match window {
             Ok(Some(batch)) => batch,
             Ok(None) => {
                 tokio::select! {
@@ -913,12 +1062,46 @@ async fn listen(
         };
         // New viewers supersede any unpresented idle choices. Already
         // visible gestures and playing audio always get to finish.
+        let timer = batch.is_timer();
         let stale = |run: &crate::collection::Run| {
-            batch.is_timer() && (run.has_interactions(cursor) || !run.permits_timer())
+            timer && (run.has_interactions(cursor) || !run.permits_timer())
         };
-        let result = timeout(TURN_TIMEOUT, decide(&req, &batch))
-            .await
-            .unwrap_or(Err(Failure::Timeout));
+        let out_of_date = |s: &Runtime| context.as_ref().is_some_and(|n| !n.usable(&s.vision));
+        if let Some(t) = ticket.as_ref() {
+            let image = t.image().await;
+            // Revocation, stop, changed source and intervening chat must
+            // all be rechecked after encoding and before model dispatch.
+            let attach = app.collector.with_active(run_id, |run| {
+                let mut s = app.models.inner.lock().map_err(|_| internal())?;
+                if !s.assistant.owns(token) {
+                    return Err(conflict());
+                }
+                if stale(run) {
+                    s.assistant.active.as_mut().unwrap().pending = false;
+                    return Ok(None);
+                }
+                Ok(Some(s.vision.accept(t, image.is_some())))
+            });
+            match attach {
+                Ok(None) => continue,
+                Ok(Some(true)) => batch.image = image,
+                Ok(Some(false)) => (),
+                Err(_) => return,
+            }
+        }
+        let attached = batch.image.is_some();
+        let result = timeout(TURN_TIMEOUT, async {
+            let first = decide(&req, &batch).await;
+            // A synchronous image rejection can safely fall back once.
+            // Ambiguous timeouts never lead to a duplicate model request.
+            if attached && matches!(first, Err(Failure::Rejected)) {
+                batch.image = None;
+                return decide(&req, &batch).await;
+            }
+            first
+        })
+        .await
+        .unwrap_or(Err(Failure::Timeout));
         // Hold both guards in the same order as stop. A late reply can never
         // populate a new capture or a replacement subscription in the same run.
 
@@ -927,6 +1110,21 @@ async fn listen(
             if !s.assistant.owns(token) {
                 return Err(conflict());
             }
+            if let Some(t) = ticket.as_ref().filter(|_| attached) {
+                let current = s.vision.current(t);
+                s.vision
+                    .complete(t, token, batch.image.is_some() && result.is_ok());
+                if !current
+                    || (batch.image.is_some()
+                        && matches!(
+                            result,
+                            Err(Failure::Timeout | Failure::Unavailable | Failure::InvalidOutput)
+                        ))
+                {
+                    s.assistant.active.as_mut().unwrap().pending = false;
+                    return Ok(Some(Vec::new()));
+                }
+            }
             let notice = match result {
                 Ok(Outcome::Inferred {
                     session,
@@ -934,9 +1132,13 @@ async fn listen(
                     ..
                 }) => {
                     req.session = session;
+                    if let Some(guard) = &context {
+                        s.vision.acknowledged(guard);
+                    }
+                    let obsolete = out_of_date(&s);
                     let current = s.assistant.active.as_mut().unwrap();
                     current.pending = false;
-                    if current.feedback_version != version || stale(run) {
+                    if obsolete || current.feedback_version != version || stale(run) {
                         return Ok(Some(Vec::new()));
                     }
                     wording::remove_role_name(&mut actions, &current.name);
@@ -949,6 +1151,7 @@ async fn listen(
                     .to_owned(),
                 _ => "模型授权无效，请重新检查授权。".to_owned(),
             };
+            s.vision.reset_analysis();
             s.assistant.end(Some(notice));
             s.revision = id();
             Ok(None)
@@ -963,7 +1166,7 @@ async fn listen(
                 if !s.assistant.accepts(token, version, &action) {
                     return Ok(false);
                 }
-                if stale(run) {
+                if stale(run) || out_of_date(&s) {
                     s.assistant.queued = 0;
                     return Ok(false);
                 }
@@ -979,7 +1182,7 @@ async fn listen(
                 if !s.assistant.owns(token) {
                     return Err(conflict());
                 }
-                if !s.assistant.accepts(token, version, &action) || stale(run) {
+                if !s.assistant.accepts(token, version, &action) || stale(run) || out_of_date(s) {
                     s.assistant.queued = 0;
                     if prepared.is_some() {
                         s.assistant.output.discard_prepared();
@@ -993,11 +1196,11 @@ async fn listen(
                     motions,
                     &s.pets,
                     chrono::Utc::now().timestamp_millis(),
+                    prepared,
                 );
                 if before == s.assistant.sequence {
                     return Ok(None);
                 }
-                s.assistant.output.present(prepared);
                 Ok(Some(minimum))
             });
             let duration = match minimum {
@@ -1041,6 +1244,7 @@ async fn wait_for_feedback(models: &Models, token: &str, minimum: Duration) -> b
             if s.assistant.output.pending() {
                 left.max(Duration::from_millis(90))
             } else {
+                s.assistant.waiting_for_audio = None;
                 left
             }
         };
@@ -1107,6 +1311,7 @@ mod tests {
             vec!["wave".into(), "happy".into()],
             &pets,
             1,
+            None,
         );
         assert_eq!(
             duration,
@@ -1119,6 +1324,12 @@ mod tests {
             Some((1, "happy", 1))
         );
         assert!(row.motion_at(duration).is_none());
+        assert_eq!(row.playback_motion(duration, true), Some((0, "wave", 0)));
+        assert_eq!(
+            row.playback_motion(duration * 3 + Duration::from_millis(1501), true),
+            Some((1, "happy", 1))
+        );
+        assert!(row.playback_motion(duration, false).is_none());
         assert_eq!(row.label.as_deref(), Some("挥手 → 开心"));
         let summary = feed
             .stage(View::Landscape, Canvas::default(), pets.selected())
@@ -1134,6 +1345,7 @@ mod tests {
             .is_empty());
         feed.pet_changed();
         assert!(feed.rows[0].motion_at(Duration::ZERO).is_none());
+        assert!(feed.rows[0].playback_motion(duration, true).is_none());
         assert!(feed.displayed.is_some());
     }
 
@@ -1215,6 +1427,230 @@ mod tests {
         assert_eq!(clock.delay(due, 3, true), Duration::ZERO);
         clock.advance(due, false);
         assert_eq!(clock.delay(due, 3, false), Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "synthetic single-frame observer with local FFmpeg and fake replies"]
+    async fn offline_observer_delivers_once_without_blocking_chat() -> anyhow::Result<()> {
+        let (app, _dir) = obs::tests::fixture()?;
+        let run_id = "private-run";
+        let token = "private-subscription";
+        app.collector.fixture_room(run_id, true);
+        let room = app
+            .collector
+            .with_active(run_id, |r| Ok(r.target().0.to_owned()))
+            .unwrap();
+        let (hub, _source) = super::super::vision::tests::independent();
+        let ticket = {
+            let mut s = app.models.inner.lock().unwrap();
+            s.preferences.fixture_vision_room(&room);
+            let profile = s.saved.connections.entry("openai".into()).or_default();
+            profile.model = "gpt-5-mini".to_string();
+            let id = "gpt-4.1-mini".to_owned();
+            profile.params.insert(id.clone(), Default::default());
+            profile.key = Some(uuid::Uuid::new_v4().to_string());
+            let session = profile.sessions.entry(id).or_default();
+            session.turns = 12;
+            session.handle = Some("test-session".into());
+            s.vision = hub;
+            let t = s.vision.ticket(token, false, true, false).unwrap();
+            s.vision.begin();
+            s.assistant.active.as_mut().unwrap().feedback = Feedback {
+                speak: false,
+                bubble: true,
+                animate: false,
+                walk: false,
+            };
+            t
+        };
+        let (tx, rx) = oneshot::channel();
+        let reader = inspect_frame(
+            app.clone(),
+            run_id.into(),
+            token.into(),
+            ticket,
+            async move |req: Request, jpeg: String| {
+                assert!(req.session.handle.is_none() && req.session.turns == 0);
+                assert_eq!(req.model, "gpt-4.1-mini");
+                assert!(jpeg.starts_with("data:image/jpeg;base64,/9j/"));
+                rx.await.unwrap(); // first chat must not wait for the reader
+                Ok("桌上有一张蓝色卡片。".into())
+            },
+        );
+        let req = Request {
+            provider: "codex",
+            model: "default",
+            params: Default::default(),
+            key: None,
+            session: Default::default(),
+            operation: Operation::Test,
+            client: None,
+        };
+        let mut tx = Some(tx);
+        let mut calls = 0;
+        let decide = async |req: &Request, batch: &Batch| {
+            calls += 1;
+            let value: Value = serde_json::from_str(&batch.input).unwrap();
+            assert!(batch.image.is_none());
+            assert!(!batch.input.contains("data:image") && !batch.input.contains("srt://"));
+            assert_eq!(
+                value["snapshot"],
+                json!({
+                    "mode":"independent","status":"receiving","pending":calls==1,
+                    "on_chat":true,"on_timer":false,"on_join":false
+                })
+            );
+            match calls {
+                1 => {
+                    assert_eq!(value["trigger"], "interaction");
+                    assert!(value["observation"].is_null());
+                    assert_eq!(value["events"].as_array().unwrap().len(), 2);
+                    tx.take().unwrap().send(()).unwrap();
+                }
+                2 => {
+                    assert_eq!(value["trigger"], "vision");
+                    assert_eq!(value["observation"]["summary"], "桌上有一张蓝色卡片。");
+                    assert!(value["observation"]["age_ms"].is_number());
+                    assert_eq!(value["events"], json!([]));
+                    assert_eq!(req.session.turns, 1);
+                    assert_eq!(req.session.handle.as_deref(), Some("live-main"));
+                    app.models.inner.lock().unwrap().assistant.clock.anchor -=
+                        Duration::from_secs(600);
+                }
+                3 => {
+                    assert_eq!(value["trigger"], "timer");
+                    assert!(value["observation"].is_null());
+                    let s = app.models.inner.lock().unwrap();
+                    let v = s.vision.view();
+                    assert_eq!(
+                        (
+                            v["sent"].as_u64(),
+                            v["forwarded"].as_u64(),
+                            v["accepted"].as_u64()
+                        ),
+                        (Some(1), Some(1), Some(1))
+                    );
+                    assert_eq!(v["working"], false);
+                    assert!(s.assistant.rows.is_empty());
+                    return Err(Failure::InvalidOutput);
+                }
+                _ => panic!("unexpected decision"),
+            }
+            req.checked(
+                batch,
+                super::super::Reply {
+                    text: json!({"batch_id":value["batch_id"],
+              "event_ids":[],"cancel_pending":[],"actions":[]})
+                    .to_string(),
+                    handle: Some("live-main".into()),
+                    actual: None,
+                },
+            )
+        };
+        timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                reader,
+                listen(&app, req, run_id, token, "模拟角色", 0, decide)
+            );
+        })
+        .await?;
+        assert_eq!(calls, 3);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires FFmpeg for one synthetic JPEG; no model or network calls"]
+    async fn offline_vision_rejection_falls_back_in_the_same_turn() -> anyhow::Result<()> {
+        let (app, _dir) = obs::tests::fixture()?;
+        let room = "private-run";
+        app.collector.fixture_room(room, true);
+        let id = app
+            .collector
+            .with_active(room, |run| Ok(run.target().0.to_owned()))
+            .unwrap();
+        {
+            let mut s = app.models.inner.lock().unwrap();
+            s.preferences.fixture_vision_room(&id);
+            s.vision = crate::models::vision::tests::picture();
+            s.assistant.active.as_mut().unwrap().feedback = Feedback {
+                speak: false,
+                bubble: true,
+                animate: false,
+                walk: false,
+            };
+        }
+        let req = Request {
+            provider: "codex",
+            model: "default",
+            params: Default::default(),
+            key: None,
+            session: Default::default(),
+            operation: Operation::Test,
+            client: None,
+        };
+        let mut calls = 0;
+        let mut initial = String::new();
+        let decide = async |req: &Request, batch: &Batch| {
+            calls += 1;
+            let value: Value = serde_json::from_str(&batch.input).unwrap();
+            assert!(!batch.input.contains("data:image"));
+            assert_eq!(value["snapshot"]["mode"], "direct");
+            assert_eq!(value["snapshot"]["pending"], false);
+            assert_eq!(
+                value["snapshot"]["status"],
+                if calls == 3 { "text_only" } else { "receiving" }
+            );
+            match calls {
+                1 => {
+                    assert_eq!(value["trigger"], "interaction");
+                    assert!(batch
+                        .image
+                        .as_deref()
+                        .is_some_and(|v| v.starts_with("data:image/jpeg;base64,/9j/")));
+                    initial = batch.input.clone();
+                    return Err(Failure::Rejected);
+                }
+                2 => {
+                    assert_eq!(batch.input, initial);
+                    assert!(batch.image.is_none());
+                    assert_eq!(req.session.turns, 0);
+                    let mut s = app.models.inner.lock().unwrap();
+                    s.assistant.clock.anchor -= Duration::from_secs(600);
+                }
+                3 => {
+                    assert!(batch.is_timer() && batch.image.is_none());
+                    assert_eq!(req.session.turns, 1);
+                    assert_eq!(
+                        app.models.inner.lock().unwrap().vision.view()["status"],
+                        "text_only"
+                    );
+                    return Err(Failure::InvalidOutput);
+                }
+                _ => panic!("unexpected request"),
+            }
+            req.checked(batch,super::super::Reply{
+                text:json!({"batch_id":value["batch_id"],"event_ids":[],"cancel_pending":[],"actions":[]}).to_string(),
+                handle:None,actual:None
+            })
+        };
+        timeout(
+            Duration::from_secs(6),
+            listen(
+                &app,
+                req,
+                room,
+                "private-subscription",
+                "模拟角色",
+                0,
+                decide,
+            ),
+        )
+        .await?;
+        assert_eq!(calls, 3);
+        assert!(app.models.inner.lock().unwrap().assistant.rows.is_empty());
+        Ok(())
     }
 
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-//! A new, accepted join can change the pose immediately. It never acquires
+//! A gesture-only join can change the pose immediately. It never acquires
 //! the inference or speech permit and never starts a second model request.
 use super::{Action, Duration, Feed, Instant, Models, MotionStep, Row, MAX_ROWS};
 use crate::models::pets::Motion;
@@ -37,6 +37,38 @@ fn welcome_motion(actions: &[Motion]) -> Option<&Motion> {
         })
 }
 
+// Resolve again at playback so a changed pet or a manual override cannot
+// inherit a gesture from the previous avatar.
+pub(super) fn paired_motions(s: &super::Runtime) -> Vec<String> {
+    if !s
+        .assistant
+        .active
+        .as_ref()
+        .is_some_and(|a| a.feedback.animate)
+        || s.assistant.manual_walking()
+    {
+        return Vec::new();
+    }
+    #[cfg(unix)]
+    if s.stream.manual_pose(s.pets.render_version()) {
+        return Vec::new();
+    }
+    let actions = s.pets.actions();
+    let Some(first) = welcome_motion(actions) else {
+        return Vec::new();
+    };
+    let mut motions = vec![first.id.clone()];
+    if s.preferences.speech_motion() == crate::models::decision::SpeechMotion::Sequence {
+        if let Some(second) = actions
+            .iter()
+            .find(|m| m.id != first.id && m.is_gesture() && (m.id == "happy" || m.label == "开心"))
+        {
+            motions.push(second.id.clone());
+        }
+    }
+    motions
+}
+
 impl Feed {
     pub(in crate::models) fn cancel_greeting(&mut self) {
         self.greeting = None;
@@ -59,6 +91,19 @@ impl Feed {
         })
     }
 
+    fn make_room_for_welcome(&mut self) {
+        // Preserve the exact position on the safe route and let an old
+        // gesture or walk release the next turn. Speech must finish normally.
+        #[cfg(unix)]
+        self.park();
+        if self
+            .cue_row()
+            .is_some_and(|r| matches!(r.action, Action::Walk { .. } | Action::Animate { .. }))
+        {
+            self.displayed = None;
+        }
+    }
+
     fn greet(&mut self, order: usize, action: &Motion, pet_id: &str, name: &str) {
         if let Some(last) = &mut self.greeting {
             if order <= last.last_join {
@@ -70,16 +115,7 @@ impl Feed {
                 return;
             }
         }
-        // Preserve the exact position on the safe route and let an old
-        // gesture or walk release the next turn. Speech must finish normally.
-        #[cfg(unix)]
-        self.park();
-        if self
-            .cue_row()
-            .is_some_and(|r| matches!(r.action, Action::Walk { .. } | Action::Animate { .. }))
-        {
-            self.displayed = None;
-        }
+        self.make_room_for_welcome();
         self.sequence += 1;
         self.greeting = Some(Greeting {
             order: self.sequence,
@@ -147,6 +183,14 @@ impl Models {
         #[cfg(unix)]
         if s.stream.manual_pose(s.pets.render_version()) {
             return spoken;
+        }
+        if spoken {
+            // A burst shares one spoken cue. Release any automatic walk now,
+            // but do not show or log its wave during TTS or a playback wait.
+            if s.assistant.welcome.waiting() {
+                s.assistant.make_room_for_welcome();
+            }
+            return true;
         }
         if let Some(motion) = welcome_motion(s.pets.actions()) {
             s.assistant

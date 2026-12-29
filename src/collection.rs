@@ -336,6 +336,14 @@ struct PageStats {
     emoji_previews: u64,
     #[serde(default)]
     gift_rows: u64,
+    #[serde(default)]
+    unmatched_gift_rows: u64,
+    #[serde(default)]
+    gift_tray_present: bool,
+    #[serde(default)]
+    gift_tray_changes: u64,
+    #[serde(default)]
+    gift_tray_rows: u64,
     slot_reuses: u64,
     slot_redraws: u64,
 }
@@ -404,7 +412,8 @@ impl Run {
                 "dom_changes={} text_changes={} new_nodes={} ",
                 "candidate_rows={} unmatched_rows={} input_present={} empty_polls={} ",
                 "polls_with_body={} chat_rows={} emoji_rows={} emoji_previews={} ",
-                "gift_rows={} slot_reuses={} slot_redraws={} ",
+                "gift_rows={} unmatched_gift_rows={} gift_tray_present={} ",
+                "gift_tray_changes={} gift_tray_rows={} slot_reuses={} slot_redraws={} ",
                 "events={} chat_count={} gift_count={} reason={}"
             ),
             action,
@@ -423,6 +432,10 @@ impl Run {
             page.emoji_rows,
             page.emoji_previews,
             page.gift_rows,
+            page.unmatched_gift_rows,
+            page.gift_tray_present,
+            page.gift_tray_changes,
+            page.gift_tray_rows,
             page.slot_reuses,
             page.slot_redraws,
             self.event_count,
@@ -653,6 +666,15 @@ pub(crate) struct Interaction {
     viewer: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+}
+
+impl Interaction {
+    pub(crate) fn is_chat(&self) -> bool {
+        self.kind == Kind::Chat
+    }
+    pub(crate) fn is_join(&self) -> bool {
+        self.kind == Kind::Join
+    }
 }
 
 impl Event {

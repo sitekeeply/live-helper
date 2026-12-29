@@ -88,7 +88,7 @@ test('the local tab check displays the code it runs and matches the collector se
   assert.ok(link.href.startsWith('javascript:'));
   const bookmark = decodeURIComponent(link.href.slice('javascript:'.length));
   assert.equal(bookmark, source.textContent);
-  for (const [file, keys] of [[room, ['panel', 'list']], [code, ['item', 'nickname', 'wrapper', 'body', 'emoji', 'giftRow']]]) {
+  for (const [file, keys] of [[room, ['panel', 'list']], [code, ['item', 'nickname', 'wrapper', 'body', 'emoji', 'giftRow', 'traySelector']]]) {
     for (const key of keys) {
       const selector = file.split("const " + key + " = '")[1].split("'")[0];
       assert.ok(bookmark.includes(selector), key);

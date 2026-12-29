@@ -971,14 +971,21 @@ mod tests {
         let batch = sub.next().await.unwrap();
         let stats = sub.stats.unwrap();
         // Repainting the same explicit gift ID must not add a second row.
-        assert_eq!(stats.gift_rows, 6);
-        assert_eq!(stats.chat_rows, 7);
+        assert_eq!(stats.gift_rows, 11);
+        assert_eq!(stats.unmatched_gift_rows, 1);
+        assert_eq!(stats.chat_rows, 8);
         assert_eq!(stats.emoji_rows, 6);
         assert_eq!(stats.emoji_previews, 1);
         let rows = displayed_events(&mut sub, started, batch).await?;
         assert_eq!(
             rows,
             serde_json::json!([
+                ["无冒号聊天", "送出了花束 ×1"],
+                ["浮条", "赠送了星星 ×3"],
+                ["短提示", "送出[气球]"],
+                ["副列表", "送出了花束 ×5"],
+                ["分段", "送出星星 ×2"],
+                ["混排", "送出了[鲜花] ×9"],
                 ["独立提醒", "送出了[气球] ×6"],
                 ["后到的表情", "左[加油]右"],
                 ["图片", "✨  好"],
@@ -1000,9 +1007,325 @@ mod tests {
                 img.previousSibling.data!=='✨ ' || img.nextSibling.data!==' 好') return false
             root.getElementById('giftTab').click()
             const gifts = root.querySelectorAll('#eventRows .event')
-            return gifts.length === 5 && [...gifts].every(row=>row.querySelector('.tag').textContent === '礼物')
+            return gifts.length === 10 && [...gifts].every(row=>row.querySelector('.tag').textContent === '礼物')
         })()"#).await?;
         assert_eq!(check, true);
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_inline_gift_records_from_virtual_list() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-virtual.js"))
+            .await?;
+        let started = crate::collection::now();
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-inline-gifts.js"))
+            .await?;
+        let batch = sub.next().await.unwrap();
+        let stats = sub.stats.unwrap();
+        assert_eq!(
+            (stats.gift_rows, stats.chat_rows, stats.emoji_rows),
+            (3, 0, 0)
+        );
+        assert_eq!(batch.len(), 3);
+        for (frame, expected) in
+            batch
+                .iter()
+                .zip(["送出了小心心 ×1", "送出了小心心 ×1", "送出了666 ×1"])
+        {
+            assert!(matches!(&frame.payload,Payload::Gift {text,nickname,..}
+                if nickname == "模拟观众" && text == expected));
+        }
+        sub.browser
+            .evaluate("giftList.windowRows.replaceWith(giftList.windowRows.cloneNode(true));true")
+            .await?;
+        assert!(sub.next().await.unwrap().is_empty());
+        let rows = displayed_events(&mut sub, started, batch).await?;
+        assert_eq!(
+            rows,
+            serde_json::json!([
+                ["模拟观众", "送出了666 ×1"],
+                ["模拟观众", "送出了小心心 ×1"],
+                ["模拟观众", "送出了小心心 ×1"]
+            ])
+        );
+        let result = sub
+            .browser
+            .evaluate(
+                r#"(() => {
+            const root=document.getElementById('live').shadowRoot
+            root.getElementById('giftTab').click()
+            return displayedRows()
+        })()"#,
+            )
+            .await?;
+        assert_eq!(rows, result);
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_inline_gift_names_and_lookalikes() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-virtual.js"))
+            .await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-inline-gifts.js"))
+            .await?;
+        let started = crate::collection::now();
+        sub.subscribe().await.unwrap();
+        sub.browser.evaluate("giftList.variants();true").await?;
+        let batch = sub.next().await.unwrap();
+        let stats = sub.stats.unwrap();
+        assert_eq!(
+            (stats.gift_rows, stats.chat_rows, stats.emoji_rows),
+            (4, 2, 1)
+        );
+        let gifts: Vec<_> = batch
+            .iter()
+            .filter_map(|frame| match &frame.payload {
+                Payload::Gift { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            gifts,
+            [
+                "赠送了玫瑰 ×12",
+                "送出了520 ×88",
+                "送出了限定 星河🚀 ×99",
+                "送出了人气票 ×1200"
+            ]
+        );
+        let mut current = offline_receiver(&sub, started);
+        for frame in batch {
+            current.receive(frame).unwrap();
+        }
+        assert_eq!((current.run.gift_count, current.run.chat_count), (4, 2));
+        assert_eq!(current.run.interactions(0).len(), 2);
+        assert!(current.run.arrivals_after(0).is_none());
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_inline_gift_partial_and_transient_cards() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-virtual.js"))
+            .await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-inline-gifts.js"))
+            .await?;
+        let started = crate::collection::now();
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate("globalThis.completeGift=giftList.split();true")
+            .await?;
+        let mut batch = sub.next().await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(matches!(&batch[0].payload, Payload::Gift {text,..} if text=="送出了短暂提示 ×3"));
+        sub.browser.evaluate("completeGift();true").await?;
+        batch.extend(sub.next().await.unwrap());
+        assert_eq!(batch.len(), 2);
+        assert!(matches!(&batch[1].payload, Payload::Gift {text,..} if text=="送出了稍后加载 ×21"));
+        let mut current = offline_receiver(&sub, started);
+        for frame in batch {
+            current.receive(frame).unwrap();
+        }
+        assert_eq!((current.run.gift_count, current.run.chat_count), (2, 0));
+        assert!(current.run.interactions(0).is_empty());
+        assert!(current.run.arrivals_after(0).is_none());
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_gift_tray_is_display_only() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-gift-tray.js"))
+            .await?;
+        sub.browser.evaluate("trayDemo.setup();true").await?;
+        let started = crate::collection::now();
+        sub.subscribe().await.unwrap();
+        sub.browser.evaluate("trayDemo.first();true").await?;
+        let mut batch = sub.next().await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(
+            matches!(&batch[0].payload, Payload::Gift {nickname, text, event_id, ..}
+            if nickname=="模拟甲" && text=="送出了花束 ×3" && event_id=="msg:tray-a")
+        );
+        sub.browser.evaluate("trayDemo.next();true").await?;
+        batch.extend(sub.next().await.unwrap());
+        assert_eq!(batch.len(), 2);
+        assert!(
+            matches!(&batch[1].payload, Payload::Gift {nickname, text, ..}
+            if nickname=="模拟乙" && text=="送[心形]")
+        );
+        sub.browser.evaluate("trayDemo.duplicate();true").await?;
+        batch.extend(sub.next().await.unwrap());
+        assert_eq!(batch.len(), 3);
+        let mut current = offline_receiver(&sub, started);
+        for frame in batch {
+            current.receive(frame).unwrap();
+        }
+        assert_eq!(current.run.gift_count, 2);
+        assert_eq!(current.run.chat_count, 0);
+        assert!(current.run.interactions(0).is_empty());
+        assert!(current.run.arrivals_after(0).is_none());
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_gift_tray_reuse_and_session_change() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-gift-tray.js"))
+            .await?;
+        sub.browser
+            .evaluate(
+                r#"
+            const {setup, make, slots, shell} = trayDemo
+            setup()
+            slots[0].append(make('旧卡', '送出', '旧花', 'old-gift'))
+            true
+        "#,
+            )
+            .await?;
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate(
+                r#"
+            slots[0].append(' ×6')
+            slots[1].append(make('新卡', '赠送了', '心形'))
+            setTimeout(() => slots[1].firstChild.dataset.messageId='late-id',95)
+            true
+        "#,
+            )
+            .await?;
+        let batch = sub.next().await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(
+            matches!(&batch[0].payload, Payload::Gift {nickname, event_id, ..}
+            if nickname=="新卡" && event_id=="msg:late-id")
+        );
+        let stats = sub.stats.unwrap();
+        assert!(stats.gift_tray_present && stats.gift_tray_changes > 0);
+        assert_eq!(stats.gift_tray_rows, 1);
+        assert_eq!(stats.dom_changes, 0);
+        sub.browser
+            .evaluate(
+                r#"
+            slots[0].replaceChildren(make('新卡二', '送出', '新花', 'next-gift'))
+            slots[1].firstChild.append(' ×4')
+            true
+        "#,
+            )
+            .await?;
+        let batch = sub.next().await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(
+            matches!(&batch[0].payload, Payload::Gift {nickname, text, ..}
+            if nickname=="新卡二" && text=="送出新花")
+        );
+        sub.browser
+            .evaluate(
+                r#"
+            slots[1].replaceChildren(make('换场', '送出', '新花', 'next-2'))
+            setTimeout(() => setInfo(2, '3'), 125)
+            true
+        "#,
+            )
+            .await?;
+        assert!(matches!(sub.next().await, Err("changed")));
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_gift_tray_mount_and_controls() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.browser
+            .evaluate(include_str!("../../tests/collection-gift-tray.js"))
+            .await?;
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate(
+                r#"
+            const {setup, make, slots, shell, el, effect, menu} = trayDemo
+            setup()
+            effect.append(make('动画', '送出', '假的'))
+            menu.append(make('礼物面板', '送出', '假的'))
+            const btn=el('button')
+            btn.append(make('按钮', '送出', '假的'))
+            slots[0].append(btn)
+            slots[1].append(el('div','','谁送出了星星'))
+            true
+        "#,
+            )
+            .await?;
+        assert!(sub.next().await.unwrap().is_empty());
+        assert!(sub.stats.unwrap().gift_tray_present);
+        sub.browser
+            .evaluate(
+                r#"
+            slots[0].replaceChildren(make('模拟丙','送出','气球','gift-c'))
+            slots[1].replaceChildren(make('观众：','送出','文字','typed'))
+            true
+        "#,
+            )
+            .await?;
+        let batch = sub.next().await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(
+            matches!(&batch[0].payload, Payload::Gift {nickname, text, ..}
+            if nickname=="模拟丙" && text=="送出气球")
+        );
+        sub.browser
+            .evaluate(
+                r#"
+            shell.remove()
+            true
+        "#,
+            )
+            .await?;
+        assert!(sub.next().await.unwrap().is_empty());
+        assert!(!sub.stats.unwrap().gift_tray_present);
+        assert!(sub.browser.close().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a sandbox-capable Chromium; runs offline"]
+    async fn offline_transient_gift_does_not_cross_sessions() -> anyhow::Result<()> {
+        let mut sub = offline_room().await?;
+        sub.subscribe().await.unwrap();
+        sub.browser
+            .evaluate(
+                r#"(() => {
+            const card = addRow('brief','gift-message','送出了星星')
+            setTimeout(() => {
+                card.remove()
+                setInfo(2,'3')
+            },180)
+            return true
+        })()"#,
+            )
+            .await?;
+        assert!(matches!(sub.next().await, Err("changed")));
         assert!(sub.browser.close().await.is_none());
         Ok(())
     }

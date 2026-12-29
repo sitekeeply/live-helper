@@ -21,7 +21,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 <main>
   <small>Live Helper</small>
   <h1>检查你正在看的聊天区</h1>
-  <p>只核对聊天列表的结构和变化次数。检查在当前标签页内完成，不读取昵称、发言正文或 Cookie，不保存、不上传，也不启动采集。</p>
+  <p>只核对聊天列表与礼物托盘的结构和变化次数。检查在当前标签页内完成，不读取昵称、发言正文或 Cookie，不保存、不上传，也不启动采集。</p>
   <ol>
     <li>把下方按钮拖到浏览器书签栏。<br>
       <a id="check" draggable="true">检查直播聊天区</a>
@@ -53,6 +53,7 @@ function inspectChat() {
   const body = '.webcast-chatroom___content-with-emoji-text'
   const emoji = '.webcast-chatroom___content-with-emoji-emoji,.webcast-chatroom___emoji,.webcast-chatroom___sticker,[data-emoji],[data-emoji-name]'
   const giftRow = '.webcast-chatroom___gift-message,[data-e2e="gift-message"]'
+  const traySelector = '#GiftTrayLayout .GiftTrayPlugin'
   function list() {
     const panels = shown(document, panel)
     for (const selector of ['.webcast-chatroom___list, #chatroom-list', '[role="log"]']) {
@@ -64,6 +65,13 @@ function inspectChat() {
     }
   }
   const feed = list()
+  const giftTray = document.querySelector(traySelector)
+  let trayChanges = 0
+  const trayObserver = new MutationObserver(records => { trayChanges += records.length })
+  if (giftTray) trayObserver.observe(giftTray, {
+    childList:true, subtree:true, characterData:true,
+    attributeFilter:['data-msg-id','data-message-id','alt','aria-label','title','data-gift-name']
+  })
   const start = feed ? shown(feed, row).length : 0
   let changes = 0, texts = 0
   const observer = new MutationObserver(records => {
@@ -79,6 +87,7 @@ function inspectChat() {
   })
   const stop = () => {
     observer.disconnect()
+    trayObserver.disconnect()
     clearTimeout(timer)
     document.removeEventListener('visibilitychange', stop)
     window.removeEventListener('pagehide', stop)
@@ -111,6 +120,8 @@ function inspectChat() {
       '可见行 ' + start + ' → ' + items.length + '，符合昵称与正文结构 ' + matches.length + '，带消息 ID ' + ids.length,
       '含表情节点的行 ' + items.filter(el => shown(el, emoji + ',' + body + ' img').length).length +
         '，明确礼物容器 ' + (current ? shown(current, giftRow).length : 0),
+      '礼物托盘 ' + yes(giftTray) + '，托盘变化 ' + trayChanges + ' 次，托盘切换 ' +
+        yes(giftTray !== document.querySelector(traySelector)),
       '列表变化 ' + changes + ' 次，其中文字变化 ' + texts + ' 次',
       '鼠标位置匹配列表 ' + yes(current && target && current.contains(target)) +
         '，匹配消息行 ' + yes(target?.closest(row)) + '，匹配正文 ' + yes(target?.closest(body))
@@ -123,7 +134,7 @@ function inspectChat() {
     report.readOnly = true
     report.setAttribute('aria-label', '本地统计')
     report.value = lines.join('\n')
-    report.style.cssText = 'display:block;width:100%;height:10em;font:14px/1.6 system-ui;margin:12px 0;color:#24233a;background:#f6f7fb;border:0;padding:10px'
+    report.style.cssText = 'display:block;width:100%;height:12em;font:14px/1.6 system-ui;margin:12px 0;color:#24233a;background:#f6f7fb;border:0;padding:10px'
     dialog.style.cssText = 'margin:auto;inset:0;position:fixed;width:min(540px,90vw);padding:20px;font:16px/1.5 system-ui;color:#24233a;background:white;border:0;border-radius:14px'
     close.textContent = '关闭'
     close.style.cssText = 'background:#6541d9;color:white;border-radius:8px;border:0;padding:8px 18px;cursor:pointer'

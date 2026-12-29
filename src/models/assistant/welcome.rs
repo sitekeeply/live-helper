@@ -134,6 +134,10 @@ impl Welcome {
         self.wake.notify_one();
     }
 
+    pub(in crate::models::assistant) fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(in crate::models) fn ready(&self) -> bool {
         self.audio.is_some()
     }
@@ -355,6 +359,7 @@ async fn play(app: &App, token: &str, request: Request) {
         {
             return;
         }
+        let motions = super::super::greeting::paired_motions(s);
         let feed = &mut s.assistant;
         let (text, bytes) = match named {
             Some(pair) => {
@@ -368,17 +373,18 @@ async fn play(app: &App, token: &str, request: Request) {
                 (HELLO.to_owned(), bytes)
             }
         };
+        feed.cancel_greeting();
         feed.publish_cue(
             Action::Speak { text },
-            Vec::new(),
+            motions,
             &s.pets,
             chrono::Utc::now().timestamp_millis(),
+            Some(Prepared::Wav {
+                generation: request.generation,
+                bytes,
+            }),
         );
         feed.welcome.playing = Some(request.at);
-        feed.output.present(Some(Prepared::Wav {
-            generation: request.generation,
-            bytes,
-        }));
     }
     if super::super::wait_for_feedback(&app.models, token, Duration::ZERO).await {
         if let Ok(mut s) = app.models.inner.lock() {
@@ -536,6 +542,11 @@ mod tests {
             feed.welcome.named = Some(("欢迎小林！".into(), Bytes::from_static(b"cached")));
         }
         assert!(app.models.viewer_arrived("private-run", 1, &["小林"]));
+        {
+            let state = app.models.inner.lock().unwrap();
+            assert!(state.assistant.rows.is_empty());
+            assert!(state.assistant.greeting_frame().is_none());
+        }
         let mut request = app
             .models
             .inner
@@ -661,9 +672,10 @@ mod tests {
             );
             assert!(ms < 1000);
             assert!(feed.active.as_ref().unwrap().pending);
-            assert_eq!(feed.rows.len(), 2);
+            assert_eq!(feed.rows.len(), 1);
             assert!(matches!(&feed.rows[0].action,Action::Speak{text} if text == "欢迎小雨！"));
-            assert!(feed.rows[1].instant_join);
+            assert_eq!(feed.rows[0].motions[0].id, "wave");
+            assert!(feed.greeting_frame().is_none());
             assert!(!feed.output.manual_busy());
             let (line, bytes) = feed.welcome.named.as_ref().unwrap();
             assert_eq!(line, "欢迎小雨！");
@@ -671,6 +683,7 @@ mod tests {
             let cue =
                 super::super::frame(feed, &feed.output.source.as_ref().unwrap().client).unwrap();
             assert_eq!(cue["text"], "欢迎小雨！");
+            assert_eq!(cue["gesture"], "wave");
             assert_eq!(cue["audio"], true);
         }
         timeout(Duration::from_secs(3), async {

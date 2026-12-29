@@ -93,7 +93,8 @@ function paint(frame,pose,manual){
   const gesture=frame?.motion!==false&&frame?.gesture
   const next=manual?'manual/'+manual.id:walking?'walk/'+pose.left:
     gesture?key+'/gesture/'+(frame.gesture_index??0)+'/'+gesture:key
-  if(posed===next)return
+  const synced=!!(talking&&gesture&&!manual&&!walking)
+  if(posed===next&&!synced)return
   posed=next
   const speak=!manual&&!walking&&!gesture&&talking&&frame.motion!==false
   stage.toggleAttribute('data-talking',speak)
@@ -106,7 +107,7 @@ function paint(frame,pose,manual){
     const animation=motion(manual?.action||gesture||cue.action)
     const elapsed=cue.gesture_elapsed_ms??cue.elapsed_ms
     if(animation&&elapsed<animation.frames.length*animation.frame_ms){
-      player.play(animation,elapsed)
+      player.play(animation,elapsed,false,false,synced)
     }else idle()
     return
   }

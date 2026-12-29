@@ -1,8 +1,8 @@
 //! Codex app-server v2 over private standard I/O (no listener).
 use super::{
-    agent::{Client, Device},
+    agent::{Client, Device, Pipe},
     decision::{Batch, RULES},
-    Failure, Operation, Outcome, Reply, Request, Result,
+    observer, Failure, Input, Operation, Outcome, Reply, Request, Result,
 };
 use serde_json::{json, Value};
 use tokio::{
@@ -138,13 +138,14 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<'a, R, W> {
             }
         }
     }
-    async fn thread(&mut self, req: &Request) -> Result<Value> {
-        let mut p = json!({"approvalPolicy":"never","sandbox":"read-only","baseInstructions":RULES,
+    async fn thread(&mut self, req: &Request, isolated: bool) -> Result<Value> {
+        let instructions = if isolated { observer::RULES } else { RULES };
+        let mut p = json!({"approvalPolicy":"never","sandbox":"read-only","baseInstructions":instructions,
             "config":{"web_search":"disabled","mcp_servers":{},"project_doc_max_bytes":0}});
         if req.model != "default" {
             p["model"] = json!(req.model)
         }
-        if let Some(handle) = &req.session.handle {
+        if let Some(handle) = req.session.handle.as_ref().filter(|_| !isolated) {
             let mut resume = p.clone();
             resume["threadId"] = json!(handle);
             resume["excludeTurns"] = json!(true);
@@ -153,14 +154,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<'a, R, W> {
                 other => return other,
             }
         }
-        p["ephemeral"] = json!(false);
+        p["ephemeral"] = json!(isolated);
         self.rpc("thread/start", p).await
     }
-    async fn turn(&mut self, req: &Request, batch: &Batch) -> Result<Reply> {
+    async fn turn<'b>(&mut self, req: &Request, data: impl Into<Input<'b>>) -> Result<Reply> {
+        let data = data.into();
         if !matches!(self.account().await?, Outcome::SignedIn) {
             return Err(Failure::Expired);
         }
-        let thread = self.thread(req).await?;
+        let thread = self.thread(req, data.isolated()).await?;
         if thread["sandbox"]["type"] != "readOnly"
             || thread["sandbox"]["networkAccess"] == true
             || thread["approvalPolicy"] != "never"
@@ -172,7 +174,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<'a, R, W> {
             .ok_or(Failure::InvalidOutput)?;
         let mut args = json!({"threadId":tid,"approvalPolicy":"never",
             "sandboxPolicy":{"type":"readOnly","networkAccess":false},
-            "input":[{"type":"text","text":batch.input}],"outputSchema":batch.schema()});
+            "input":[{"type":"text","text":data.text()}],"outputSchema":data.schema()});
+        if let Some(url) = data.image() {
+            // Inline JPEG crosses the private stdio pipe, never a local
+            // pathname or an address the agent must fetch over the network.
+            args["input"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type":"image","url":url}));
+        }
         if let Some(effort) = req.params.get("effort") {
             args["effort"] = effort.clone()
         }
@@ -213,7 +223,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<'a, R, W> {
                     return Ok(Reply {
                         text: final_msg.ok_or(Failure::InvalidOutput)?,
                         actual: thread["model"].as_str().map(str::to_owned),
-                        handle: Some(tid.to_owned()),
+                        handle: (!data.isolated()).then(|| tid.to_owned()),
                     });
                 }
                 Some("error") if p["turnId"] == id && p["willRetry"] != true => {
@@ -224,12 +234,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Rpc<'a, R, W> {
         }
     }
 }
-pub async fn run(
-    client: &Client,
-    req: &Request,
-    tx: mpsc::Sender<Device>,
-    batch: &Batch,
-) -> Result<Outcome> {
+fn launch(client: &Client) -> Result<Pipe> {
     let mut args = vec![
         "app-server",
         "--listen",
@@ -261,7 +266,12 @@ pub async fn run(
     ] {
         args.extend(["--disable", feature])
     }
-    let mut pipe = client.launch(&args, false)?;
+    client.launch(&args, false)
+}
+
+async fn connect(
+    pipe: &mut Pipe,
+) -> Result<Rpc<'_, tokio::process::ChildStdout, &mut tokio::process::ChildStdin>> {
     let reader = pipe
         .child
         .as_mut()
@@ -275,6 +285,27 @@ pub async fn run(
     )
     .await?;
     rpc.line(&json!({"method":"initialized"})).await?;
+    Ok(rpc)
+}
+
+pub(super) async fn observe(req: &Request, jpeg: &str) -> Result<Reply> {
+    let mut pipe = launch(req.client.as_ref().ok_or(Failure::Unavailable)?)?;
+    let result = connect(&mut pipe)
+        .await?
+        .turn(req, Input::Observe(jpeg))
+        .await?;
+    pipe.finish().await?;
+    Ok(result)
+}
+
+pub async fn run(
+    client: &Client,
+    req: &Request,
+    tx: mpsc::Sender<Device>,
+    batch: &Batch,
+) -> Result<Outcome> {
+    let mut pipe = launch(client)?;
+    let mut rpc = connect(&mut pipe).await?;
     let result = match req.operation {
         Operation::Login => rpc.login(tx).await,
         Operation::Refresh => rpc.account().await,
@@ -355,7 +386,10 @@ mod tests {
     async fn start_resume_and_missing_thread_recovery_are_batch_bound() {
         let mut req = request();
         for i in 0..3 {
-            let batch = Batch::sample(&req.session);
+            let mut batch = Batch::sample(&req.session);
+            if i == 1 {
+                batch.image = Some("data:image/jpeg;base64,/9j/2Q==".into());
+            }
             let batch_id = serde_json::from_str::<Value>(&batch.input).unwrap()["batch_id"].clone();
             let text = json!({"batch_id":batch_id,"event_ids":["chat-1"],"cancel_pending":[],
                          "actions":[{"type":"animate","action":"wave"}]})
@@ -401,11 +435,51 @@ mod tests {
             }
             let last = calls.last().unwrap();
             assert_eq!(last["method"], "turn/start");
+            let parts = last["params"]["input"].as_array().unwrap();
+            assert_eq!(parts.len(), if i == 1 { 2 } else { 1 });
+            assert_eq!(parts[0]["type"], "text");
+            assert!(!parts[0].to_string().contains("data:image"));
+            if i == 1 {
+                assert_eq!(
+                    parts[1],
+                    json!({"type":"image","url":"data:image/jpeg;base64,/9j/2Q=="})
+                );
+                assert_eq!(last["params"]["threadId"], "unit-test");
+            }
             assert_eq!(last["params"]["outputSchema"], batch.schema());
             assert_eq!(last["params"]["sandboxPolicy"]["networkAccess"], false);
             req.session = session;
         }
     }
+    #[tokio::test]
+    async fn observer_never_resumes_or_issues_actions() {
+        let mut req = request();
+        req.session.handle = Some("never-reuse".into());
+        let input = lines(&[
+            account(),
+            thread(2),
+            json!({"id":3,"result":{"turn":{"id":"a"}}}),
+            json!({"method":"item/completed","params":{"threadId":"unit-test","turnId":"a",
+                "item":{"type":"agentMessage","text":"{\"summary\":\"蓝色卡片\"}"}}}),
+            json!({"method":"turn/completed","params":{"threadId":"unit-test","turn":{"id":"a","status":"completed"}}}),
+        ]);
+        let (mut out, mut stop) = (Vec::new(), None);
+        let mut rpc = Rpc::new(&input[..], &mut out, &mut stop);
+        let result = rpc
+            .turn(&req, Input::Observe("data:image/jpeg;base64,/9j/2Q=="))
+            .await
+            .unwrap();
+        assert!(result.handle.is_none());
+        let calls = methods(&out);
+        assert_eq!(calls[1]["method"], "thread/start");
+        assert_eq!(calls[1]["params"]["ephemeral"], true);
+        assert_eq!(calls[1]["params"]["baseInstructions"], observer::RULES);
+        assert_eq!(calls[2]["params"]["outputSchema"], observer::schema());
+        assert_eq!(calls[2]["params"]["input"][0]["text"], observer::QUESTION);
+        assert_eq!(calls[2]["params"]["input"][1]["type"], "image");
+        assert!(!String::from_utf8(out).unwrap().contains("never-reuse"));
+    }
+
     #[tokio::test]
     async fn reject_tools_permissions_and_wrong_sandbox() {
         let req = request();

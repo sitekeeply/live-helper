@@ -1,5 +1,5 @@
 //! Independent OBS media outputs, driven by one assistant and one audio mix.
-use super::{frame, Output, Receipt};
+use super::{frame_for, Output, Receipt};
 use crate::{
     collection::chromium::Browser,
     models::pets::{self, Canvas, View, Views},
@@ -35,6 +35,7 @@ pub(super) use mix::Speech;
 const MIX: &str = "obs";
 
 const SAMPLE_RATE: usize = 48_000;
+const VOICE_TAIL: usize = SAMPLE_RATE * 180 / 1000;
 fn frame_step(fps: u32) -> Duration {
     Duration::from_nanos(1_000_000_000 / u64::from(fps))
 }
@@ -583,6 +584,42 @@ struct Picture {
     pcm: Bytes,
 }
 
+// Find sustained signal in 5 ms windows. A raised noise floor, a single
+// click or an empty first PCM block must not trigger a spoken caption.
+fn voice_onset(pcm: &[u8]) -> Option<usize> {
+    const WINDOW: usize = SAMPLE_RATE / 200;
+    pcm.chunks(WINDOW * 2).enumerate().find_map(|(i, block)| {
+        let samples = block.as_chunks::<2>().0;
+        let count = samples
+            .iter()
+            .filter(|s| i16::from_le_bytes(**s).unsigned_abs() >= 96)
+            .take(12)
+            .count();
+        (count == 12).then_some(i * WINDOW + samples.len() - 1)
+    })
+}
+
+// The PCM and picture writes have succeeded. With a connected SRT caller,
+// also require a completed socket send covering this line's first signal.
+// The HLS-only path has no socket: the muxer's accepted PCM is its clock.
+fn confirm_audio(app: &App, id: &str, key: &str, first: u64, offset: usize) -> bool {
+    let Ok(mut s) = app.models.inner.lock() else {
+        return false;
+    };
+    if !s.stream.running(id) {
+        return false;
+    }
+    let output = &mut s.assistant.output;
+    if output.frame != key || !output.owns(MIX) || !output.online() {
+        return false;
+    }
+    output
+        .clip
+        .as_mut()
+        .and_then(|clip| clip.shared.as_mut())
+        .is_some_and(|speech| speech.advance(id, offset, first))
+}
+
 fn report(app: &App, id: &str, key: &str, event: Receipt) {
     if let Ok(mut s) = app.models.inner.lock() {
         let s = &mut *s;
@@ -600,6 +637,8 @@ fn report(app: &App, id: &str, key: &str, event: Receipt) {
             if let Some(text) = output.manual_text().map(str::to_owned) {
                 s.assistant
                     .log_manual(text, s.preferences.role_name(), s.pets.selected());
+            } else {
+                s.assistant.confirm_spoken_cue();
             }
         }
     }
@@ -636,14 +675,18 @@ async fn render(
             let version = s.pets.render_version();
             let update =
                 (loaded != Some(version)).then(|| (version, s.pets.overlay(), s.pets.atlas()));
-            let cue = frame(&s.assistant, MIX).unwrap_or(Value::Null);
-            let key = cue["id"].as_str().unwrap_or("").to_owned();
-            // Readiness can change between the first visual frame and the
-            // other view claiming the line. Retry until this job has PCM.
-            let audio = if update.is_none()
-                && cue["audio"] == true
-                && (key != previous || pcm.is_empty())
-            {
+            let cue = frame_for(&s.assistant, MIX, Some(id)).unwrap_or(Value::Null);
+            // Audio transport must run before the cue is visible. The same
+            // clip key is retained when speech opens the visuals, so the
+            // encoder never restarts the voice on that transition.
+            let output = &s.assistant.output;
+            let offered = output.clip.is_some() && output.owns(MIX);
+            let key = if offered {
+                output.frame.clone()
+            } else {
+                cue["id"].as_str().unwrap_or("").to_owned()
+            };
+            let audio = if update.is_none() && offered && (key != previous || pcm.is_empty()) {
                 s.stream.speech(&mut s.assistant.output, id, &key)
             } else {
                 None
@@ -690,6 +733,13 @@ async fn render(
                 }
             }
         }
+        // Never show a talking pose or caption while another encoder owns
+        // the clip or this job is still warming up.
+        let cue = if cue["audio"] == true && pcm.is_empty() {
+            Value::Null
+        } else {
+            cue
+        };
         // Send only changed text. Do not re-decode the pet or disturb its audio clock.
         let fixed = if let Some((version, lines)) = captions {
             applied_captions = Some(version);
@@ -781,14 +831,25 @@ async fn decode(input: Bytes) -> Result<Bytes> {
         "invalid WAV"
     );
     finish_speech(&mut out);
-    Ok(out.into())
+    // Some voices include a near-silent prefix. Retain 10 ms of pre-roll
+    // before the first signal and leave quiet consonants and pauses intact.
+    let lead = out
+        .chunks_exact(2)
+        .take_while(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() <= 16)
+        .count();
+    let skip = if lead > SAMPLE_RATE * 30 / 1000 && lead < out.len() / 2 {
+        lead - SAMPLE_RATE / 100
+    } else {
+        0
+    };
+    Ok(Bytes::from(out).slice(skip * 2..))
 }
 
 // Some workers end on a non-zero sample. Ease that edge into silence,
 // preserving all original frames and leaving existing quiet tails alone.
 fn finish_speech(pcm: &mut Vec<u8>) {
     let samples = pcm.len() / 2;
-    let pause = SAMPLE_RATE * 180 / 1000;
+    let pause = VOICE_TAIL;
     let quiet = pcm
         .rchunks_exact(2)
         .take(pause)
@@ -936,25 +997,35 @@ impl Encoder {
         timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut key = String::new();
         let mut offset = 0;
+        let mut stream_samples = 0u64;
+        let mut onset = None;
         loop {
             timer.tick().await;
             let picture = rx.borrow_and_update().clone().context("missing frame")?;
             if key != picture.key {
                 key.clone_from(&picture.key);
                 offset = 0;
+                onset = None;
             }
             samples.fill(0);
-            let n = samples.len().min(picture.pcm.len().saturating_sub(offset));
+            let mut n = samples.len().min(picture.pcm.len().saturating_sub(offset));
             if n > 0 {
                 let s = app.models.inner.lock().map_err(|_| anyhow!("lock"))?;
+                let running = s.stream.running(id);
                 let output = &s.assistant.output;
-                if s.stream.running(id)
+                if running
                     && output.owns(MIX)
                     && output.frame == key
-                    && output.clip.is_some()
                     && output.online()
+                    && output
+                        .clip
+                        .as_ref()
+                        .and_then(|clip| clip.shared.as_ref())
+                        .is_some_and(|shared| shared.contains(id))
                 {
                     samples[..n].copy_from_slice(&picture.pcm[offset..offset + n]);
+                } else {
+                    n = 0;
                 }
             }
             tokio::try_join!(
@@ -962,14 +1033,20 @@ impl Encoder {
                 self.audio.write_all(&samples)
             )?;
             if n > 0 {
-                if offset == 0 {
-                    report(app, id, &key, Receipt::Started);
+                if onset.is_none() {
+                    onset = voice_onset(&samples[..n]).map(|first| stream_samples + first as u64);
                 }
                 offset += n;
+                if let Some(first) = onset {
+                    if confirm_audio(app, id, &key, first, offset) {
+                        report(app, id, &key, Receipt::Started);
+                    }
+                }
                 if offset == picture.pcm.len() {
                     report(app, id, &key, Receipt::Ended);
                 }
             }
+            stream_samples += (samples.len() / 2) as u64;
         }
     }
 }
@@ -977,17 +1054,8 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // No HTTP listener is created. A manual assistant session must encode
-    // fresh action frames and audio even after a full viewer idle timeout.
-    #[tokio::test]
-    #[ignore = "isolated Python worker, custom pet, sandboxed Chromium and FFmpeg"]
-    async fn offline_obs_unattended() -> Result<()> {
-        use super::super::{prepare, stream_status, tests::fixture, Action, Playback, Prepared};
-        use crate::models::{assistant::ChangeFeedback, decision::Feedback};
+    async fn enable_custom_pet(app: &App, fps: u32) -> Result<()> {
         use axum::{http::HeaderMap, Json};
-        use std::fs;
-        const TOKEN: &str = "private-subscription";
-        let (app, temp) = fixture()?;
         let pack=Command::new("python3").args(["-IBc",
             "import sys;sys.path.insert(0,'tests');import test_pets as t;m=t.manifest();m['actions'].append(dict(id='walk',label='walk',frames=[0,3,2,1],frame_ms=200));sys.stdout.buffer.write(t.pack(m))"
         ]).output().await?;
@@ -1003,13 +1071,212 @@ mod tests {
             .map_err(|_| anyhow!("cannot import synthetic pet"))?;
         let config = serde_json::from_value(json!({
             "revision":pet["revision"],"canvas":{"width":640,"height":480,
-                "x":100,"y":150,"size":192,"color":"green","fps":5,"walk_area":{"x":100,"y":150,"width":540,"height":192}}
+                "x":100,"y":150,"size":192,"color":"green","fps":fps,"walk_area":{"x":100,"y":150,"width":540,"height":192}}
         }))?;
         let _ = pets::arrange(State(app.clone()), Json(config))
             .await
             .map_err(|_| anyhow!("cannot arrange test pet"))?;
         app.models.inner.lock().unwrap().assistant.active = subscription;
-        super::super::tests::enable_stream(&app).await?;
+        super::super::tests::enable_stream(app).await?;
+        Ok(())
+    }
+
+    // Read both elementary streams from the same recording, with PTS zero
+    // as a common origin. Blue is idle. All other cells are gestures.
+    #[tokio::test]
+    #[ignore = "isolated Chromium, custom pet and synthetic long WAV"]
+    async fn offline_spoken_gesture_sync() -> Result<()> {
+        check_spoken_gestures(&["heart"], false).await?;
+        check_spoken_gestures(&["heart", "dance"], false).await?;
+        check_spoken_gestures(&["heart", "dance"], true).await?;
+        Ok(())
+    }
+
+    async fn check_spoken_gestures(motions: &[&str], via_srt: bool) -> Result<()> {
+        use super::super::{prepare, tests::fixture, Action, Playback, Prepared};
+        use futures::StreamExt;
+        use std::fs;
+        const TOKEN: &str = "private-subscription";
+        let (app, temp) = fixture()?;
+        enable_custom_pet(&app, 20).await?;
+        let web = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let clock = tokio::spawn(supervise(app.clone(), web.local_addr()?));
+        wait_for_output(&app, TOKEN).await;
+        let (finish, mut done) = tokio::sync::oneshot::channel::<()>();
+        let client = if via_srt {
+            let mut socket = srt_tokio::SrtSocket::builder()
+                .latency(Duration::from_millis(200))
+                .call(web.local_addr()?, None)
+                .await?;
+            let (_, initial) = timeout(Duration::from_secs(4), socket.next())
+                .await?
+                .context("no stream")??;
+            Some(tokio::spawn(async move {
+                let mut packets = initial.to_vec();
+                loop {
+                    tokio::select! {
+                        _ = &mut done => return Ok::<_,anyhow::Error>(packets),
+                        packet = socket.next() => {
+                            let (_, chunk) = packet.context("SRT closed")??;
+                            packets.extend_from_slice(&chunk);
+                        }
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+        let action = Action::Speak {
+            text: "模拟长句".into(),
+        };
+        let prepared = prepare(&app, TOKEN, &action).await;
+        assert!(matches!(prepared, Some(Prepared::Wav { .. })));
+        let (id, dir) = {
+            let mut guard = app.models.inner.lock().unwrap();
+            let s = &mut *guard;
+            let job = s.stream.tracks[View::Landscape]
+                .job
+                .as_ref()
+                .context("missing job")?;
+            s.assistant.publish_cue(
+                action,
+                motions.iter().map(|id| id.to_string()).collect(),
+                &s.pets,
+                1,
+                prepared,
+            );
+            // Artificially age the visual cue. Its first frame must still be
+            // chosen by sample zero, irrespective of the publishing time.
+            s.assistant.displayed = Some(Instant::now() - Duration::from_secs(8));
+            assert!(s.assistant.rows.is_empty());
+            assert!(frame_for(&s.assistant, MIX, Some(&job.id)).is_none());
+            (job.id.clone(), job.dir.clone())
+        };
+        timeout(Duration::from_secs(7), async {
+            while app.models.inner.lock().unwrap().assistant.output.state != Playback::Ended {
+                sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await?;
+        sleep(Duration::from_millis(1450)).await;
+        let recording = temp.path().join("motion.ts");
+        assert_eq!(app.models.inner.lock().unwrap().assistant.rows.len(), 1);
+        if let Some(client) = client {
+            finish.send(()).map_err(|_| anyhow!("SRT stopped early"))?;
+            fs::write(&recording, client.await??)?;
+        } else {
+            let mut parts = fs::read_dir(dir.path())?
+                .filter_map(|e| e.ok())
+                .filter(|e| valid_segment(&id, &e.file_name().to_string_lossy()))
+                .map(|e| e.path())
+                .collect::<Vec<_>>();
+            parts.sort();
+            let mut file = fs::File::create(&recording)?;
+            for part in parts {
+                std::io::copy(&mut fs::File::open(part)?, &mut file)?;
+            }
+            drop(file);
+        }
+        clock.abort();
+        let audio = ffmpeg()
+            .arg("-i")
+            .arg(&recording)
+            .args([
+                "-vn",
+                "-af",
+                "aresample=48000:first_pts=0",
+                "-ac",
+                "1",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ])
+            .output()
+            .await?;
+        let video = ffmpeg()
+            .arg("-i")
+            .arg(&recording)
+            .args([
+                "-an",
+                "-vf",
+                "fps=20:start_time=0,crop=160:240:116:64,format=rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()
+            .await?;
+        ensure!(
+            audio.status.success() && video.status.success(),
+            "decode recording"
+        );
+        let samples = audio.stdout.as_chunks::<2>().0;
+        let loud = |s: &[u8; 2]| i16::from_le_bytes(*s).unsigned_abs() > 1500;
+        let start = samples.iter().position(loud).context("no sound")? / 48;
+        let end = samples.iter().rposition(loud).unwrap() / 48;
+        let frames = video.stdout.as_chunks::<{ 160 * 240 * 3 }>().0;
+        let bubble = frames
+            .iter()
+            .position(|frame| {
+                frame[..160 * 82 * 3]
+                    .chunks_exact(3)
+                    .filter(|pix| pix.iter().all(|c| *c > 215))
+                    .take(100)
+                    .count()
+                    == 100
+            })
+            .context("no caption")?;
+        let cells = frames
+            .iter()
+            .map(|frame| {
+                let pix = &frame[(226 * 160 + 78) * 3..];
+                if pix[2] > 175 {
+                    0
+                } else if pix[0] < 100 {
+                    1
+                } else if pix[1] > 100 {
+                    2
+                } else {
+                    3
+                }
+            })
+            .collect::<Vec<_>>();
+        let first = cells.iter().position(|&c| c != 0).context("no gesture")?;
+        let last = cells.iter().rposition(|&c| c != 0).unwrap();
+        let mut changes = cells[first..=last].to_vec();
+        changes.dedup();
+        eprintln!(
+            "SRT={via_srt}, gestures {motions:?}, audio {start}..{end} ms, first motion {} ms, bubble {} ms, cells {changes:?}",
+            first * 50, bubble * 50
+        );
+        assert_eq!(first, bubble);
+        assert!(first * 50 >= start, "the visible cue must not lead speech");
+        let budget = if via_srt { 420 } else { 180 };
+        assert!(first * 50 <= start + budget, "late visual cue");
+        assert!((3170..=3230).contains(&(end - start)));
+        assert!(last * 50 >= end - 50 && last * 50 <= end + 300);
+        assert_eq!(cells.last(), Some(&0));
+        assert!(!changes.contains(&0));
+        if motions.len() == 1 {
+            assert!(changes.starts_with(&[1, 2, 3, 1, 2, 3, 1]));
+        } else {
+            assert!(changes.starts_with(&[1, 2, 3, 1, 2, 1, 2]));
+        }
+        Ok(())
+    }
+
+    // No HTTP listener is created. A manual assistant session must encode
+    // fresh action frames and audio even after a full viewer idle timeout.
+    #[tokio::test]
+    #[ignore = "isolated Python worker, custom pet, sandboxed Chromium and FFmpeg"]
+    async fn offline_obs_unattended() -> Result<()> {
+        use super::super::{prepare, stream_status, tests::fixture, Action, Playback, Prepared};
+        use crate::models::{assistant::ChangeFeedback, decision::Feedback};
+        use axum::Json;
+        use std::fs;
+        const TOKEN: &str = "private-subscription";
+        let (app, temp) = fixture()?;
+        enable_custom_pet(&app, 5).await?;
         let web = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let clock = tokio::spawn(supervise(app.clone(), web.local_addr()?));
         wait_for_output(&app, TOKEN).await;
@@ -1268,6 +1535,9 @@ mod tests {
             },
             None,
         );
+        // Stop verifies the capture run before writing a manual hold.
+        // The media-only fixture has no collector until this point.
+        app.collector.fixture_room("private-run", false);
         let stop = serde_json::from_value(json!({"id":TOKEN}))?;
         let Json(ended) = crate::models::assistant::stop(State(app.clone()), Json(stop))
             .await
@@ -1308,7 +1578,7 @@ mod tests {
         {
             let s = app.models.inner.lock().unwrap();
             assert!(s.stream.running(&id) && s.assistant.output.online());
-            assert!(frame(&s.assistant, MIX).is_none());
+            assert!(frame_for(&s.assistant, MIX, None).is_none());
         }
         clock.abort();
         let _ = clock.await;
@@ -1371,8 +1641,27 @@ mod tests {
         let a = hub.speech(&mut output, "wide", &key).unwrap();
         let b = hub.speech(&mut output, "tall", &key).unwrap();
         assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(output.speech_position(Some("wide")), None);
+        let shared = output.clip.as_mut().unwrap().shared.as_mut().unwrap();
+        assert!(shared.advance("wide", 800, 0));
         output.report(MIX, &key, Receipt::Started);
+        assert_eq!(output.speech_position(Some("wide")), Some(Duration::ZERO));
+        assert_eq!(output.speech_position(Some("tall")), None);
+        let shared = output.clip.as_mut().unwrap().shared.as_mut().unwrap();
+        assert!(!shared.advance("wide", 800 + 2 * SAMPLE_RATE, 0));
+        assert!(shared.advance("tall", 600, 0));
+        assert!(!shared.advance("tall", 600 + SAMPLE_RATE, 0));
+        assert!(!shared.advance("unrelated", 0, 0));
+        assert_eq!(
+            output.speech_position(Some("wide")),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            output.speech_position(Some("tall")),
+            Some(Duration::from_millis(500))
+        );
         mix::release(&mut output, "wide", true);
+        assert!(output.speech_position(Some("wide")).is_none());
         assert_eq!(output.state, Playback::Playing);
         hub.retire(View::Landscape, &mut output);
         hub.tracks[View::Landscape].job = Some(job("restarted")?);
@@ -1382,6 +1671,14 @@ mod tests {
         assert_eq!(output.state, Playback::Ended);
         let second = offer(&mut output);
         assert!(hub.speech(&mut output, "restarted", &second).is_some());
+        assert!(output
+            .clip
+            .as_mut()
+            .unwrap()
+            .shared
+            .as_mut()
+            .unwrap()
+            .advance("restarted", 600, 0));
         output.report(MIX, &second, Receipt::Started);
         hub.retire(View::Portrait, &mut output);
         assert!(output.online() && output.pending());
@@ -1390,6 +1687,18 @@ mod tests {
         hub.retire(View::Landscape, &mut output);
         assert!(!output.online());
         Ok(())
+    }
+
+    #[test]
+    fn initial_silence_and_isolated_clicks_cannot_reveal_a_cue() {
+        let mut pcm = vec![0u8; 4800];
+        assert_eq!(voice_onset(&pcm), None);
+        pcm[..2].copy_from_slice(&12000i16.to_le_bytes());
+        assert_eq!(voice_onset(&pcm), None);
+        for block in pcm[2400..].chunks_exact_mut(2) {
+            block.copy_from_slice(&(-360i16).to_le_bytes());
+        }
+        assert_eq!(voice_onset(&pcm), Some(1439));
     }
 
     #[test]

@@ -219,7 +219,7 @@ window.createPetPlayer=(stage,current,bitmap,onMotion)=>{
     figure.setAttribute('data-walking','')
     play(cycle||{...idle,id:'walk',label:'行走'},pose.elapsed,true,true)
  }
- function play(motion,elapsed=0,preview=false,loop=false){
+ function play(motion,elapsed=0,preview=false,loop=false,synced=false){
     if(!loop||motion?.id!=='walk'){
        figure.removeAttribute('data-left')
        figure.removeAttribute('data-step')
@@ -231,6 +231,12 @@ window.createPetPlayer=(stage,current,bitmap,onMotion)=>{
     stage.dataset.action=motion.id
     onMotion?.(motion,idle&&motion.id!=='walk')
     const ms=motion.frame_ms,total=motion.frames.length*ms,start=performance.now()-elapsed
+    // For voiced gestures the encoder supplies the exact offset of each
+    // frame. A browser timer must never jump to idle between two loops.
+    if(synced){
+       frame(motion.frames[Math.floor(elapsed/ms)%motion.frames.length],ms,elapsed%ms)
+       return
+    }
     const step=()=>{
        const passed=Math.max(0,Math.floor(performance.now()-start))
        if(!idle&&passed>=total){play(current().actions.find(m=>m.id==='idle'));return}

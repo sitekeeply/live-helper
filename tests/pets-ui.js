@@ -157,6 +157,13 @@
     check(q('#petPrompt').value===text,'reset prompt')
     q('#petMaker').close()
     click('#petRate')
+    check(q('#speechMotion').value==='auto'&&!q('#speechMotion').disabled,'old settings default to assistant')
+    for(const mode of ['repeat','sequence']){
+      q('#speechMotion').value=mode
+      q('#speechMotion').dispatchEvent(new Event('change'))
+      await wait()
+      check(prefs.settings.speech_motion===mode,'save speech motion mode')
+    }
     const values=()=>[...host.shadowRoot.querySelectorAll('#feedbackWeights output')].map(o=>o.textContent).join(',')
     const sliders=[...host.shadowRoot.querySelectorAll('#feedbackWeights input[type=range]')]
     check(sliders.length===4&&sliders.every(s=>s.min==='0'&&s.max==='100'&&s.step==='1'),'weight sliders')
@@ -182,7 +189,7 @@
     check(pet.timing.interval===6&&pet.timing.gap_ms===1500,'timing saved')
     check(prefs.settings.feedback_weights.walk===90&&!prefs.settings.feedback.bubble&&prefs.settings.feedback.walk,'saved weights and flags')
     click('#petRate')
-    check(values()==='90,30,10,10'&&q('#weight-walk').value==='90','reopened values')
+    check(values()==='90,30,10,10'&&q('#weight-walk').value==='90'&&q('#speechMotion').value==='sequence','reopened values')
     q('#petTiming').close()
     click('#petEdit')
     click('#petAdd')
