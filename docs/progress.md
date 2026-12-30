@@ -623,3 +623,9 @@ Rust 测试 9 项、隔离 HTTP 拒绝路径 2 项、国际化测试通过。内
 - [Intel Mac 发布任务](https://github.com/sitekeeply/live-helper/actions/runs/52500629548/job/162421465582)在重启后读取视觉状态，实际为 `retrying`，断言只允许 `waiting`。接收任务在后台启动，解码器退出后会进入重试。接口读取时机不能证明授权是否丢失。该日志没有给出解码器退出的具体原因。
 - 视觉授权用例在首次启用和重启后统一核对完整设置、直接附图模式、未进行识图和已发送零帧。无发送端时只允许等待或重试。主动关闭、换房间和换凭据后依然要求状态为 `off`。未修改服务收流逻辑，真实 SRT 接收仍由独立回环用例覆盖。
 - 同一轮的 Windows 和 Linux 任务成功。[Apple 芯片 Mac 任务](https://github.com/sitekeeply/live-helper/actions/runs/52500629548/job/162421465434)因托管执行机器不足而取消，未执行任何步骤。按要求仅读取远端日志和相关代码，未做本机构建或测试，未触发新的工作流。
+
+## 2026-12-30 · macOS ARM64 发布任务排队
+
+- [第 13 次发布运行](https://github.com/sitekeeply/live-helper/actions/runs/52507363739)的 Windows、Linux 和 Intel Mac 均成功并上传了安装包。[Apple 芯片 Mac 任务](https://github.com/sitekeeply/live-helper/actions/runs/52507363739/job/162444415202)排队约 15 分钟后被取消，执行步骤为零。GitHub 注明托管执行机器不足，发布阶段跳过。
+- 在共用构建流程中，Apple 芯片 Mac 默认请求标准 `macos-26`，同一工作流第 2 次尝试时请求标准 `macos-15`。任务按目标架构命名，便于单独补跑。没有增加自动触发、付费规格或跨运行复用，仍要求四个平台及九个安装包齐全。
+- [GitHub 维护者说明](https://github.com/actions/runner-images/issues/15291)两个镜像都可能受容量限制。按要求未在本机验证，未发起远程构建或发布。下一轮由负责人从 `main` 手动启动，关注 ARM64 分配、原生安装检查和产物上传。

@@ -254,3 +254,5 @@ python tests/smoke.py
 ```
 
 在 GitHub 的「操作」页面选择工作流并手动运行。测试、安装包构建和[正式发布](.github/workflows/release-all.yml)可分别启动。推送代码或合并拉取请求不会自动运行。正式发布时选择 `main`，工作流会构建并验证四个平台的九个安装包，再发布安装包和校验文件。版本号不带 `v` 前缀，默认递增补丁版本。当前提交对应的已合并拉取请求可通过 `release:minor` 或 `release:major` 指定版本增幅，不能同时使用两个标签。
+
+如果只有 `native (macos-arm64)` 排队后被取消，且没有执行任何步骤，可在[同一次运行中单独重跑该任务](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job)。首次使用 `macos-26`，同一次运行的第 2 次尝试改用 `macos-15`，之后恢复 `macos-26`。两个环境都可能需要排队。保留同次运行中其他平台的安装包，四个平台全部通过后才会发布。工作流文件有更新时，请从 `main` 新建一次运行，重跑旧任务仍会使用原提交。

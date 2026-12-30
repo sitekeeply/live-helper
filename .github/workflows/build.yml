@@ -13,15 +13,18 @@ permissions:
 
 jobs:
   native:
+    name: native (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: ubuntu-22.04, target: linux-x64, arch: x64}
           - {os: macos-15-intel, target: macos-x64, arch: x64}
-          - {os: macos-15, target: macos-arm64, arch: arm64}
+          - {os: macos-26, retry_os: macos-15, target: macos-arm64, arch: arm64}
           - {os: windows-2025, target: windows-x64, arch: x64}
-    runs-on: ${{ matrix.os }}
+    # A hosted runner can time out in the queue before any step starts.
+    # Try the other standard ARM64 image on attempt 2 of the same run.
+    runs-on: ${{ github.run_attempt == '2' && matrix.retry_os || matrix.os }}
     timeout-minutes: 60
     env:
       TTS_WB_RELEASE_VERSION: ${{ inputs.version || '0.0.1' }}
